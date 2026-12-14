@@ -1,7 +1,8 @@
 using OzakiScheme
 using Test
 
-using LinearAlgebra: LinearAlgebra, issymmetric, mul!
+using JLArrays: JLArray
+using LinearAlgebra: Hermitian, LinearAlgebra, Symmetric, issymmetric, mul!
 using MultiFloats: MultiFloats, MultiFloat
 using OzakiScheme: ENABLED, MIN_SIZE, QUIET, Replaced, ozaki!
 using StableRNGs: StableRNG
@@ -63,7 +64,16 @@ owner(f, arguments) = parentmodule(which(f, typeof.(arguments)))
     for f in receivers(), T in others
         @test all(==(LinearAlgebra), owners(f, zeros(T, 2, 2)))
     end
-    # SPEC.md, Tests, Replacement: no method is ambiguous.
+    # So do the other strided arrays, and GPU arrays keep the methods of
+    # GPUArrays.jl, here through JLArrays.jl.
+    for f in receivers(), T in TYPES
+        A = zeros(T, 4, 4)
+        @test all(==(LinearAlgebra), owners(f, view(A, [1, 3], :)))
+        @test all(==(LinearAlgebra), owners(f, reshape(view(A, :, 1:1), 2, 2)))
+        @test all(==(:GPUArrays) ∘ nameof, owners(f, JLArray(A)))
+    end
+    # SPEC.md, Tests, Replacement: no method is ambiguous, with the methods
+    # of GPUArrays.jl loaded.
     for f in receivers(), m in methods(f, OzakiScheme), n in methods(f)
         @test !Base.isambiguous(m, n)
     end
@@ -72,6 +82,7 @@ end
 
 # SPEC.md, Behavior, the `using` column: OS from min_size up.
 @testset "replaced from min_size up, $T" for T in TYPES
+    @test length(hashes[T]) == length(small(T)) + 1
     temporarily(MIN_SIZE => 12) do
         for ((name, (f, (C, arguments...))), h) in zip(small(T), hashes[T])
             @testset "$name" begin
@@ -81,8 +92,16 @@ end
                 @test all(MultiFloats.isnormalized, Chat)
             end
         end
-        A = scope_matrices(T, 12, 14, 13).A
+        (; A, B, X, C) = scope_matrices(T, 12, 14, 13)
         @test issymmetric(A' * A) && issymmetric(A * transpose(A))
+        # The replaced functions, called as LinearAlgebra calls them.
+        arguments = ('T', 'N', X, B, 3, -2)
+        for f in receivers(), flag in (flags()..., nothing)
+            wrapper = f === LinearAlgebra.generic_matmatmul_wrapper!
+            wrapper == isnothing(flag) && continue
+            Chat = f(copy(C), arguments..., (wrapper ? (flag,) : ())...)
+            @test isequal(bits(Chat), bits(ozaki!(copy(C), arguments...)))
+        end
     end
 end
 
@@ -132,9 +151,15 @@ end
         @test same(() -> A_x * B) && same(() -> A * B_x)
         @test any(isnan, A_x * B) || any(isinf, A_x * B)
     end
-    # alpha = 0: C beta.
+    # alpha = 0: C beta, also where A B overflows.
     @test same(() -> mul!(copy(C), A, B, 0, -2))
     @test mul!(copy(C), A, B, 0, -2) == -2 .* C
+    huge = floatmax(T) / 4
+    @test same(() -> mul!(copy(C), huge .* A, huge .* B, 0, -2))
+    # alpha that is not finite.
+    for alpha in (Inf, -Inf, NaN)
+        @test same(() -> mul!(copy(C), A, B, alpha, 1))
+    end
     # Matrix-vector products and empty matrices.
     @test same(() -> A * B[:, 1]) && same(() -> A' * C[:, 1])
     for (p, q, r) in ((0, 0, 0), (3, 0, 4), (0, 3, 0), (0, 3, 4), (3, 4, 0))
@@ -142,6 +167,24 @@ end
         @test same(product)
         @test temporarily(product, MIN_SIZE => 0) == zeros(T, p, r)
     end
+    update() = mul!(C[1:3, 1:4], zeros(T, 3, 0), zeros(T, 0, 4), 2, -3)
+    @test same(update)
+    @test temporarily(update, MIN_SIZE => 0) == -3 .* C[1:3, 1:4]
+    # Symmetric and Hermitian wrappers, whose flags are not N, T, or C.
+    S, H, L = Symmetric(A * A'), Hermitian(B' * B, :L), Symmetric(C * C', :L)
+    @test same(() -> S * A) && same(() -> B * H) && same(() -> A' * S)
+    @test same(() -> S * L) && same(() -> mul!(copy(A), S, A, 3, -2))
+    # Arrays outside SPEC.md, Scope: views that are not strided, other
+    # strided arrays, GPU arrays, and element types that are not concrete.
+    @test same(() -> view(A, [1, 3, 5], :) * B)
+    @test same(() -> reshape(view(A, :, 1:13), 13, 12) * A)
+    @test same(() -> Array(JLArray(A) * JLArray(B)))
+    @test same(() -> Array(mul!(JLArray(C), JLArray(A), JLArray(B), 3, -2)))
+    other = T === MultiFloat{Float64, 4} ? MultiFloat{Float64, 2} :
+        MultiFloat{Float64, 4}
+    union(X) = Matrix{Union{T, other}}(X)
+    @test same(() -> T.(union(A) * union(B)))
+    @test same(() -> T.(mul!(union(C), union(A), union(B), 3, -2)))
     # Sizes that do not match are reported as before.
     temporarily(MIN_SIZE => 0) do
         @test_throws DimensionMismatch A * A
@@ -218,5 +261,14 @@ end
         @test first(lines) == "precompiled"
         @test count(startswith("[ Info: OzakiScheme:"), lines) == 1
         @test length(lines) == 2
+        # A setting that is not valid is reported on load only.
+        rm(joinpath(dir, "depot"); recursive = true)
+        large = "OZAKISCHEME_MIN_SIZE" => "large"
+        _, err = julia(code; env = [path, large])
+        lines = split(err, '\n'; keepempty = false)
+        @test first(lines) == "precompiled"
+        warning = "┌ Warning: OzakiScheme: min_size"
+        @test count(startswith(warning), lines) == 1
+        @test count(startswith("[ Info: OzakiScheme:"), lines) == 1
     end
 end

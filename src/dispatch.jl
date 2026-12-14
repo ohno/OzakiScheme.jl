@@ -10,13 +10,23 @@ const Replaced = Union{
 # Whether GEMM passed the exactness check when the package loaded.
 const ENABLED = Ref(false)
 
-# SPEC.md, Behavior and Scope: the products the Ozaki scheme computes.
+# SPEC.md, Scope: Matrix and its strided views. StridedMatrix would also
+# take the GPU arrays, which are DenseArrays and have methods of their own
+# on the same functions.
+const MatrixOrView{T} = Union{
+    Matrix{T}, SubArray{T, 2, <:Array, <:Tuple{Vararg{Base.RangeIndex}}},
+}
+
+# SPEC.md, Behavior and Scope: the products the Ozaki scheme computes. An
+# element type such as Union{Float64x2, Float64x4} is not one of Replaced.
 function replaces(C, tA, tB, A, B, alpha)
-    ENABLED[] && tA in "NTC" && tB in "NTC" || return false
+    ENABLED[] && isconcretetype(eltype(C)) || return false
+    tA in "NTC" && tB in "NTC" || return false
     p, q = size(A, tA == 'N' ? 1 : 2), size(A, tA == 'N' ? 2 : 1)
     r = size(B, tB == 'N' ? 2 : 1)
     return size(C) == (p, r) && size(B, tB == 'N' ? 1 : 2) == q &&
-        min(p, q, r) >= max(MIN_SIZE[], 1) && !iszero(alpha) &&
+        min(p, q, r) >= max(MIN_SIZE[], 1) &&
+        !iszero(alpha) && isfinite(alpha) &&
         all(isfinite, A) && all(isfinite, B)
 end
 
@@ -37,8 +47,8 @@ const Strided{T, V} = Tuple{
 # SPEC.md, Replacement: the function that receives the methods.
 @static if VERSION >= v"1.13-"
     function LinearAlgebra.mul!(
-            C::StridedMatrix{T}, tA, tB, A::StridedMatrix{T},
-            B::StridedMatrix{T}, alpha::Real, beta::Real,
+            C::MatrixOrView{T}, tA, tB, A::MatrixOrView{T},
+            B::MatrixOrView{T}, alpha::Real, beta::Real,
         ) where {T <: Replaced}
         return matmul!(C, tA, tB, A, B, alpha, beta) do
             return invoke(
@@ -51,8 +61,8 @@ const Strided{T, V} = Tuple{
     # 3- and 5-argument `mul!` to BLAS-style wrappers, past the method
     # above; this method takes them over, as Metal.jl does for its arrays.
     function LinearAlgebra.generic_matmatmul_wrapper!(
-            C::StridedMatrix{T}, tA, tB, A::StridedMatrix{T},
-            B::StridedMatrix{T}, alpha::Real, beta::Real,
+            C::MatrixOrView{T}, tA, tB, A::MatrixOrView{T},
+            B::MatrixOrView{T}, alpha::Real, beta::Real,
             val::LinearAlgebra.BlasFlag.SyrkHerkGemm,
         ) where {T <: Replaced}
         return matmul!(C, tA, tB, A, B, alpha, beta) do
@@ -64,8 +74,8 @@ const Strided{T, V} = Tuple{
     end
 else
     function LinearAlgebra.generic_matmatmul!(
-            C::StridedMatrix{T}, tA, tB, A::StridedMatrix{T},
-            B::StridedMatrix{T}, alpha::Real, beta::Real,
+            C::MatrixOrView{T}, tA, tB, A::MatrixOrView{T},
+            B::MatrixOrView{T}, alpha::Real, beta::Real,
         ) where {T <: Replaced}
         return matmul!(C, tA, tB, A, B, alpha, beta) do
             return invoke(
@@ -88,11 +98,14 @@ end
 
 precompiling() = ccall(:jl_generating_output, Cint, ()) == 1
 
+# While a package that depends on this one is precompiled, nothing is
+# printed, and no preference is read: Preferences.jl would record it in
+# the cache of that package.
 function __init__()
-    configure!()
     ENABLED[] = gemm_is_exact()
-    precompiling() || report()
-    return nothing
+    precompiling() && return nothing
+    configure!()
+    return report()
 end
 
 """
