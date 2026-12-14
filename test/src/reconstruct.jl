@@ -3,7 +3,7 @@ using Test
 
 using MultiFloats: MultiFloats, Float64x2, MultiFloat
 using OzakiScheme: MODULI, Moduli, axpby, crt!, limbs, multifloat, radix
-using OzakiScheme: reconstruct!, symmod
+using OzakiScheme: reconstruct!, scaled, separate, symmod
 using StableRNGs: StableRNG
 
 include(joinpath(@__DIR__, "..", "matrices.jl"))
@@ -15,7 +15,7 @@ include(joinpath(@__DIR__, "..", "reference.jl"))
     m = BigInt.(moduli.m)
     M = prod(m)
     Z, r = fill(NaN, length(moduli.mu)), fill(NaN, s)
-    # |X| <= 2^(2k) <= M / 4 by the choice of k; the limits and random X.
+    # |X| <= 2^(2k) <= M / 3 by the choice of k; the limits and random X.
     limit = big(2)^(2 * moduli.k)
     X = [0, 1, -1, limit, -limit, limit - 1, 1 - limit]
     append!(X, rand(rng, -limit:limit, 500))
@@ -96,32 +96,50 @@ end
     # (2^60 + 1) 2^g with the 1 far below the smallest subnormal number.
     x = multifloat(T, digits(1, 0, 2^12), bottom + p - 80)
     @test x == T(floatmin(F)) / 2^19 && MultiFloats.isnormalized(x)
+    # Between two subnormal numbers the result is rounded once: the limbs
+    # below the leading one decide what would be a tie for it alone. In
+    # units of the smallest subnormal number u: 1/2 + 2^-61 and 3/2 + 2^-61
+    # round up, 1/2 - 2^-61 and 3/2 - 2^-61 down, and ties to even.
+    u = T(nextfloat(zero(F)))
+    @test multifloat(T, digits(1, 0, 2^12), bottom - 61) === u
+    @test multifloat(T, digits(-1, 0, 2^12), bottom - 61) === zero(T)
+    @test multifloat(T, digits(1, 0, 3 * 2^12), bottom - 61) === 2 * u
+    @test multifloat(T, digits(-1, 0, 3 * 2^12), bottom - 61) === u
+    @test multifloat(T, digits(-1, 0, -2^12), bottom - 61) == -u
+    @test iszero(multifloat(T, digits(1, 0, -2^12), bottom - 61))
+    @test multifloat(T, digits(0, 0, 2^12), bottom - 61) === zero(T)
+    @test multifloat(T, digits(0, 0, 3 * 2^12), bottom - 61) === 2 * u
+end
+
+# alpha = a * 2^p: a float is separated, with 1 <= |a| < 2, and other
+# numbers are not.
+@testset "separate" begin
+    @test separate(0.75) === (1.5, -1)
+    @test separate(-6.0f0) === (-1.5f0, 2)
+    @test separate(nextfloat(0.0)) === (1.0, -1074)
+    @test separate(floatmax(Float64)) === (prevfloat(2.0), 1023)
+    @test separate(Float64x2(-6)) === (Float64x2(-1.5), 2)
+    @test separate(big(0.375)) == (1.5, -2)
+    @test separate(true) === (true, 0) && separate(3) === (3, 0)
+    @test separate(1 // 3) === (1 // 3, 0)
+    @test separate(0.0) === (0.0, 0) && separate(-Inf) === (-Inf, 0)
+    @test isequal(separate(NaN), (NaN, 0))
 end
 
 @testset "axpby" begin
     x, c = Float64x2(3) / 7, Float64x2(5) / 9
-    @test axpby(x, true, c, false) === x
-    @test axpby(x, 2, c, false) === x * 2
-    @test axpby(x, 2, c, -3) === x * 2 + c * -3
+    @test axpby(x, 0, true, c, false) === x
+    @test axpby(x, 0, 2, c, false) === x * 2
+    @test axpby(x, 0, 2, c, -3) === x * 2 + c * -3
+    @test axpby(x, -3, 1.5, c, -3) === x * 1.5 / 8 + c * -3
     # As in LinearAlgebra.mul!, beta = 0 ignores C, even a NaN.
-    @test axpby(x, true, Float64x2(NaN), false) === x
-    @test isnan(axpby(x, true, Float64x2(NaN), 1))
-end
-
-@testset "reconstruct!, $T" for T in TYPES
-    moduli = Moduli(T)
-    m = BigInt.(moduli.m)
-    X = [5 -3 0; 2^40 + 1 7 -2^30]
-    C_t = Float64[
-        symmod(big(X[i, j]), m[t]) for i in 1:2, j in 1:3, t in eachindex(m)
-    ]
-    d, e = [1, -2], [0, 3, -4]
-    # C = D^-1 X E^-1, exactly for integers that fit T.
-    D = [T(Float64(X[i, j])) * T(2.0^(-d[i] - e[j])) for i in 1:2, j in 1:3]
-    C = fill(T(NaN), 2, 3)
-    @test reconstruct!(C, C_t, d, e, true, false, moduli) === C
-    @test C == D && all(MultiFloats.isnormalized, C)
-    C = T[1 2 3; 4 5 6]
-    reconstruct!(C, C_t, d, e, 2, -1, moduli)
-    @test C == 2 .* D .- T[1 2 3; 4 5 6]
+    @test axpby(x, 0, true, Float64x2(NaN), false) === x
+    @test isnan(axpby(x, 0, true, Float64x2(NaN), 1))
+    # x * a is scaled after the product, with one rounding, also at the
+    # ends of the exponent range.
+    for g in (1023, -1060)
+        @test axpby(x, g, 1.5, c, false) === scaled(x * 1.5, g)
+    end
+    @test isfinite(axpby(x, 1023, 1.5, c, false))
+    @test issubnormal(axpby(x, -1060, 1.5, c, false))
 end

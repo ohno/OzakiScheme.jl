@@ -53,12 +53,11 @@ end
 normal(x::T, y::T) where {T} =
     iszero(x) || floatmin(T) <= abs(y) <= floatmax(T)
 
-# Line 11: x = 2^g X in N limbs. The N + 2 leading terms hold
-# width(T) * (N + 1) bits below the leading one, more than the N limbs.
-# They are normalized as integers times powers of the radix, which is
-# exact, and the N leading limbs are scaled afterwards: where a limb
-# overflows or falls below floatmin(T), the sum is normalized again.
-function multifloat(::Type{MultiFloat{T, N}}, Z, g) where {T, N}
+# X = x * 2^s with x in N limbs, and s. The N + 2 leading terms hold
+# width(T) * (N + 1) bits below the leading one, more than the N limbs,
+# and they are normalized as integers times powers of the radix, which is
+# exact: x stays far from the ends of the exponent range of T.
+function leadinglimbs(::Type{MultiFloat{T, N}}, Z) where {T, N}
     j = leading(T, Z)
     x = renormalize(
         ntuple(Val(N + 2)) do i
@@ -66,19 +65,61 @@ function multifloat(::Type{MultiFloat{T, N}}, Z, g) where {T, N}
                 T(scale(term(T, Z, j - i + 1), -width(T) * (i - 1)))
         end
     )
-    g += width(T) * (j - 1)
-    y = ntuple(i -> T(scale(Float64(x[i]), g)), Val(N))
-    exact = all(ntuple(i -> normal(x[i], y[i]), Val(N)))
-    return MultiFloat{T, N}(exact ? y : renormalize(y))
+    return MultiFloat{T, N}(ntuple(i -> x[i], Val(N))), width(T) * (j - 1)
 end
 
-# C = A B alpha + C beta, as LinearAlgebra.mul! defines it.
-axpby(x, alpha, c, beta) = iszero(beta) ? x * alpha : x * alpha + c * beta
+# The limbs t of a normalized number, in units of the spacing of the
+# subnormal numbers, rounded to an integer once, to nearest: the limbs
+# below the first limb with a fraction are smaller than its last place, so
+# they decide a tie only, by their sign.
+function nearest(t::NTuple{N, Float64}) where {N}
+    k = something(findfirst(!isinteger, t), N)
+    below = sum(ntuple(i -> i > k ? t[i] : 0.0, Val(N)))
+    tie = abs(t[k] - trunc(t[k])) == 0.5 && !iszero(below)
+    r = tie ? t[k] + copysign(0.5, below) : round(t[k])
+    return ntuple(i -> i < k ? t[i] : i == k ? r : 0.0, Val(N))
+end
+
+# x * 2^g. Where a limb overflows, the limbs are normalized again; where
+# one falls below floatmin(T), x is rounded to a multiple of 2^u, the
+# smallest subnormal number, and that multiple is scaled exactly.
+function scaled(x::MultiFloat{T, N}, g) where {T, N}
+    a = limbs(x)
+    y = ntuple(i -> T(scale(Float64(a[i]), g)), Val(N))
+    all(ntuple(i -> normal(a[i], y[i]), Val(N))) && return MultiFloat{T, N}(y)
+    any(isinf, y) && return MultiFloat{T, N}(renormalize(y))
+    u = exponent(nextfloat(zero(T)))
+    t = nearest(ntuple(i -> scale(Float64(a[i]), g - u), Val(N)))
+    z = ntuple(i -> T(scale(t[i], u)), Val(N))
+    return MultiFloat{T, N}(renormalize(z))
+end
+
+# Line 11: 2^g X in N limbs.
+function multifloat(::Type{T}, Z, g) where {T}
+    x, s = leadinglimbs(T, Z)
+    return scaled(x, g + s)
+end
+
+# alpha = a * 2^p, with 1 <= |a| < 2 for a float: 2^p joins the scaling
+# of line 11, so that x * a neither overflows nor falls below floatmin
+# where op(A) op(B) alpha is in the range of T.
+separate(alpha::Real) = alpha, 0
+function separate(alpha::AbstractFloat)
+    isfinite(alpha) && !iszero(alpha) || return alpha, 0
+    p = exponent(alpha)
+    return ldexp(alpha, -p), p
+end
+
+# C = 2^g x a + C beta: A B alpha + C beta as LinearAlgebra.mul! defines
+# it, for A B = 2^g x and alpha = a * 2^p with p added to g.
+axpby(x::T, g, a, c, beta) where {T} =
+    iszero(beta) ? scaled(T(x * a), g) : scaled(T(x * a), g) + c * beta
 
 # Lines 7-11: C = D^-1 X E^-1, with the 5-argument form of mul!.
 function reconstruct!(
         C::AbstractMatrix{T}, C_t, d, e, alpha, beta, moduli::Moduli,
     ) where {T}
+    a, p = separate(alpha)
     Threads.@threads for j in axes(C, 2)
         r = Vector{Float64}(undef, length(moduli.m))
         Z = Vector{Float64}(undef, length(moduli.mu))
@@ -86,8 +127,8 @@ function reconstruct!(
             for t in eachindex(r)
                 r[t] = C_t[i, j, t]
             end
-            x = multifloat(T, crt!(Z, r, moduli), -d[i] - e[j])
-            C[i, j] = axpby(x, alpha, C[i, j], beta)
+            x, s = leadinglimbs(T, crt!(Z, r, moduli))
+            C[i, j] = axpby(x, s + p - d[i] - e[j], a, C[i, j], beta)
         end
     end
     return C

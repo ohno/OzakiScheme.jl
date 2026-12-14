@@ -153,6 +153,39 @@ end
     @test worst <= 1
 end
 
+# The power of 2 of alpha joins the scaling of line 11: the result is in
+# the range of T although op(A) op(B) alone overflows or falls below
+# floatmin, as in the standard product, which multiplies B by alpha first.
+@testset "5 arguments, exponent range, $T" for T in TYPES
+    F = typeof(first(limbs(zero(T))))
+    top = exponent(floatmax(F)) + 1
+    power(g) = T(F(2)^g)
+    rng = StableRNG(10)
+    A, B = phi_matrix(rng, T, 3, 5, 1.0), phi_matrix(rng, T, 5, 4, 1.0)
+    C0 = phi_matrix(rng, T, 3, 4, 1.0)
+    # A B is about 2^(top + 20) and 2^(-top - 2), the result 2^(top - 20)
+    # and 2^-3.
+    cases = (
+        (top ÷ 2 + 10, F(0.75) * F(2)^-39), (-top ÷ 2 - 1, F(2)^(top - 1)),
+    )
+    worst = 0.0
+    for (g, alpha) in cases, beta in (false, -2)
+        A_g, B_g = A .* power(g), B .* power(g)
+        c = C0 .* power(2g + exponent(alpha))
+        C, G = exact(A_g, B_g)
+        E, S = setprecision(BigFloat, 4096) do
+            return C * alpha + big.(c) * beta,
+                G * abs(alpha) + abs.(big.(c)) * abs(beta)
+        end
+        Chat = ozaki!(copy(c), 'N', 'N', A_g, B_g, alpha, beta)
+        worst = max(worst, err(Chat, E, S))
+        @test all(isfinite, Chat) && all(MultiFloats.isnormalized, Chat)
+    end
+    # In units of eps(T) (|A||B| |alpha| + |C| |beta|); 1 is the row of
+    # :fast.
+    @test worst <= 1
+end
+
 # SPEC.md, Tests, Edge cases.
 @testset "edge cases, $T" for T in TYPES
     rng = StableRNG(4)
