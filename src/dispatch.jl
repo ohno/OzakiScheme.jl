@@ -1,0 +1,117 @@
+using LinearAlgebra: LinearAlgebra
+using MultiFloats: MultiFloat
+
+# SPEC.md, Scope: the element types replaced under `using`.
+const Replaced = Union{
+    MultiFloat{Float32, 2}, MultiFloat{Float32, 3}, MultiFloat{Float32, 4},
+    MultiFloat{Float64, 2}, MultiFloat{Float64, 3}, MultiFloat{Float64, 4},
+}
+
+# Whether GEMM passed the exactness check when the package loaded.
+const ENABLED = Ref(false)
+
+# SPEC.md, Behavior and Scope: the products the Ozaki scheme computes.
+function replaces(C, tA, tB, A, B, alpha)
+    ENABLED[] && tA in "NTC" && tB in "NTC" || return false
+    p, q = size(A, tA == 'N' ? 1 : 2), size(A, tA == 'N' ? 2 : 1)
+    r = size(B, tB == 'N' ? 2 : 1)
+    return size(C) == (p, r) && size(B, tB == 'N' ? 1 : 2) == q &&
+        min(p, q, r) >= max(MIN_SIZE[], 1) && !iszero(alpha) &&
+        all(isfinite, A) && all(isfinite, B)
+end
+
+matmul!(standard, C, tA, tB, A, B, alpha, beta) =
+    replaces(C, tA, tB, A, B, alpha) ?
+    ozaki!(C, tA, tB, A, B, alpha, beta) : standard()
+
+# The methods of LinearAlgebra that the methods below take over.
+const Generic = Tuple{
+    AbstractVecOrMat, Any, Any, AbstractVecOrMat, AbstractVecOrMat,
+    Number, Number,
+}
+const Strided{T, V} = Tuple{
+    StridedMatrix{T}, Any, Any, StridedVecOrMat{T}, StridedVecOrMat{T},
+    Number, Number, V,
+}
+
+# SPEC.md, Replacement: the function that receives the methods.
+@static if VERSION >= v"1.13-"
+    function LinearAlgebra.mul!(
+            C::StridedMatrix{T}, tA, tB, A::StridedMatrix{T},
+            B::StridedMatrix{T}, alpha::Real, beta::Real,
+        ) where {T <: Replaced}
+        return matmul!(C, tA, tB, A, B, alpha, beta) do
+            return invoke(
+                LinearAlgebra.mul!, Generic, C, tA, tB, A, B, alpha, beta,
+            )
+        end
+    end
+
+    # Julia 1.13 sends strided matrices of one element type from `*` and
+    # 3- and 5-argument `mul!` to BLAS-style wrappers, past the method
+    # above; this method takes them over, as Metal.jl does for its arrays.
+    function LinearAlgebra.generic_matmatmul_wrapper!(
+            C::StridedMatrix{T}, tA, tB, A::StridedMatrix{T},
+            B::StridedMatrix{T}, alpha::Real, beta::Real,
+            val::LinearAlgebra.BlasFlag.SyrkHerkGemm,
+        ) where {T <: Replaced}
+        return matmul!(C, tA, tB, A, B, alpha, beta) do
+            return invoke(
+                LinearAlgebra.generic_matmatmul_wrapper!,
+                Strided{T, typeof(val)}, C, tA, tB, A, B, alpha, beta, val,
+            )
+        end
+    end
+else
+    function LinearAlgebra.generic_matmatmul!(
+            C::StridedMatrix{T}, tA, tB, A::StridedMatrix{T},
+            B::StridedMatrix{T}, alpha::Real, beta::Real,
+        ) where {T <: Replaced}
+        return matmul!(C, tA, tB, A, B, alpha, beta) do
+            return invoke(
+                LinearAlgebra.generic_matmatmul!, Generic,
+                C, tA, tB, A, B, alpha, beta,
+            )
+        end
+    end
+end
+
+# SPEC.md, Behavior: one line on load.
+function report()
+    ENABLED[] || return @warn "OzakiScheme: GEMM is not exact here; " *
+        "products of MultiFloat matrices keep the standard implementation."
+    QUIET[] || @info "OzakiScheme: products of Matrix{MultiFloat{T,N}} " *
+        "(T = Float32, Float64; N = 2, 3, 4) use the Ozaki scheme " *
+        "(mode fast, min_size $(MIN_SIZE[]))."
+    return nothing
+end
+
+precompiling() = ccall(:jl_generating_output, Cint, ()) == 1
+
+function __init__()
+    configure!()
+    ENABLED[] = gemm_is_exact()
+    precompiling() || report()
+    return nothing
+end
+
+"""
+    OzakiScheme
+
+Replace dense matrix products with the Ozaki scheme. Loading the package
+is the whole interface: products of `Matrix{MultiFloat{T,N}}` (`T` is
+`Float32` or `Float64`; `N` is 2, 3, or 4) whose smallest dimension is at
+least `min_size` are computed with exact `Float64` GEMM calls.
+
+```jldoctest
+julia> using OzakiScheme, MultiFloats
+
+julia> x = 1 + Float64x4(2)^-80;
+
+julia> A = fill(x, 300, 300);
+
+julia> A * A == fill(300 * x^2, 300, 300)
+true
+```
+"""
+OzakiScheme
