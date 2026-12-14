@@ -71,6 +71,33 @@ end
     end
 end
 
+# The ends of the exponent range: a limb that overflows or falls below
+# floatmin although the result is representable.
+@testset "multifloat, largest and smallest values, $T" for T in TYPES
+    F = typeof(first(limbs(zero(T))))
+    p, top = precision(F), exponent(floatmax(F)) + 1
+    l = length(Moduli(T).mu)
+    digits(Z...) = [Z...; zeros(l - length(Z))]
+    # floatmax(F) = (2^p - 1) 2^(top - p), with digits as crt! leaves
+    # them: the leading term alone is 2^top.
+    Z = F === Float32 ? digits(-1, 1) : digits(-1, 0, 32)
+    @test integer(Z) == big(2)^p - 1
+    @test multifloat(T, Z, top - p) === T(floatmax(F))
+    @test multifloat(T, -Z, top - p) === T(-floatmax(F))
+    # One more bit does not fit: the limbs are all infinite, as
+    # MultiFloats.renormalize leaves them.
+    x = multifloat(T, digits(0, 0, 0, 1), top - 3 * 24)
+    @test all(==(F(Inf)), limbs(x))
+    # Subnormal numbers are exact, and below them the result is 0.
+    bottom = exponent(floatmin(F)) - p + 1
+    @test multifloat(T, digits(3), bottom) === T(3 * nextfloat(zero(F)))
+    @test multifloat(T, digits(0, 5), bottom - 24) === T(5 * nextfloat(zero(F)))
+    @test multifloat(T, digits(1), bottom - 2) === zero(T)
+    # (2^60 + 1) 2^g with the 1 far below the smallest subnormal number.
+    x = multifloat(T, digits(1, 0, 2^12), bottom + p - 80)
+    @test x == T(floatmin(F)) / 2^19 && MultiFloats.isnormalized(x)
+end
+
 @testset "axpby" begin
     x, c = Float64x2(3) / 7, Float64x2(5) / 9
     @test axpby(x, true, c, false) === x
