@@ -16,6 +16,8 @@ Moduli(::Type{T}) where {T} = MODULI[nmoduli(T)]
 # B' = trunc(op(B) E), and the shifts d and e.
 function decompose(tA, tB, A, B, moduli)
     A_t, d = residues(A, moduli, tA == 'N' ? 1 : 2)
+    # A' * A and A * A': B' is the transpose of A', with the same shifts.
+    A === B && (tA == 'N') != (tB == 'N') && return A_t, A_t, d, d
     B_t, e = residues(B, moduli, tB == 'N' ? 2 : 1)
     return A_t, B_t, d, e
 end

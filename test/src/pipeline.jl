@@ -208,6 +208,28 @@ end
     @test worst <= 1
 end
 
+# A' * A and A * A': decompose takes the residues of A once, and the
+# result is the same as for two matrices.
+@testset "the same matrix twice, $T" for T in TYPES
+    rng = StableRNG(11)
+    moduli = Moduli(T)
+    A = phi_matrix(rng, T, 7, 9, 2.0)
+    for (tA, tB) in (('T', 'N'), ('N', 'T'), ('C', 'N'), ('N', 'C'))
+        A_t, B_t, d, e = decompose(tA, tB, A, A, moduli)
+        @test A_t === B_t && d === e
+        n = tA == 'N' ? 7 : 9
+        once = ozaki!(zeros(T, n, n), tA, tB, A, A, true, false)
+        twice = ozaki!(zeros(T, n, n), tA, tB, A, copy(A), true, false)
+        @test isequal(bits(once), bits(twice)) && issymmetric(once)
+    end
+    # A * A and A' * A' need the residues of both scalings.
+    A = phi_matrix(rng, T, 8, 8, 2.0)
+    for t in "NT"
+        A_t, B_t, d, e = decompose(t, t, A, A, moduli)
+        @test A_t != B_t && d != e
+    end
+end
+
 # SPEC.md, Tests, Edge cases.
 @testset "edge cases, $T" for T in TYPES
     rng = StableRNG(4)
