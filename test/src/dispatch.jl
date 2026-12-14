@@ -4,7 +4,7 @@ using Test
 using JLArrays: JLArray
 using LinearAlgebra: Hermitian, LinearAlgebra, Symmetric, issymmetric, mul!
 using MultiFloats: MultiFloats, MultiFloat
-using OzakiScheme: ENABLED, MIN_SIZE, QUIET, Replaced, ozaki!
+using OzakiScheme: ENABLED, MIN_SIZE, QUIET, Replaced, ozaki!, replaces
 using StableRNGs: StableRNG
 
 include(joinpath(@__DIR__, "..", "matrices.jl"))
@@ -123,6 +123,16 @@ end
     # If the exactness check of GEMM fails, the standard implementation
     # stays.
     @test temporarily(() -> results(0), ENABLED => false) == expected
+    # The replaced functions, called as LinearAlgebra calls them, pass a
+    # product below min_size on to the methods they took over.
+    (; X, B, C) = scope_matrices(T, 12, 14, 13)
+    arguments = ('T', 'N', X, B, 3, -2)
+    for f in receivers(), flag in (flags()..., nothing)
+        wrapper = f === LinearAlgebra.generic_matmatmul_wrapper!
+        wrapper == isnothing(flag) && continue
+        Chat = f(copy(C), arguments..., (wrapper ? (flag,) : ())...)
+        @test isequal(bits(Chat), bits(standard!(copy(C), arguments...)))
+    end
 end
 
 @testset "default min_size" begin
@@ -177,9 +187,15 @@ end
     @test mul!(copy(C), A, B, 0, -2) == -2 .* C
     huge = floatmax(T) / 4
     @test same(() -> mul!(copy(C), huge .* A, huge .* B, 0, -2))
-    # alpha that is not finite.
-    for alpha in (Inf, -Inf, NaN)
-        @test same(() -> mul!(copy(C), A, B, alpha, 1))
+    # alpha or beta that is not finite.
+    for x in (Inf, -Inf, NaN)
+        @test same(() -> mul!(copy(C), A, B, x, 1))
+        @test same(() -> mul!(copy(C), A, B, 3, x))
+        temporarily(MIN_SIZE => 0) do
+            @test replaces(C, 'N', 'N', A, B, 3, -2)
+            @test !replaces(C, 'N', 'N', A, B, x, -2)
+            @test !replaces(C, 'N', 'N', A, B, 3, x)
+        end
     end
     # Matrix-vector products and empty matrices.
     @test same(() -> A * B[:, 1]) && same(() -> A' * C[:, 1])

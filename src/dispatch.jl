@@ -33,7 +33,7 @@ function replaces(C, tA, tB, A, B, alpha, beta)
     return size(C) == (p, r) && size(B, tB == 'N' ? 1 : 2) == q &&
         min(p, q, r) >= max(MIN_SIZE[], 1) &&
         !iszero(alpha) && isfinite(alpha) &&
-        (iszero(beta) || all(isfinite, C)) &&
+        (iszero(beta) || isfinite(beta) && all(isfinite, C)) &&
         all(usable, A) && all(usable, B)
 end
 
