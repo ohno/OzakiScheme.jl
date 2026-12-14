@@ -121,9 +121,9 @@ julia> using OzakiScheme, MultiFloats
 
 julia> x = 1 + Float64x4(2)^-80;
 
-julia> A = fill(x, 300, 300);
+julia> A = fill(x, 400, 400);
 
-julia> A * A == fill(300 * x^2, 300, 300)
+julia> A * A == fill(400 * x^2, 400, 400)
 true
 ```
 """

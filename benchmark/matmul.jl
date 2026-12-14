@@ -4,7 +4,7 @@
 #
 #     julia --project=benchmark --startup-file=no benchmark/matmul.jl [N...]
 #
-# N defaults to 64, 128, 256, 288, 512, and 1024. Each implementation is
+# N defaults to 64, 128, 256, 352, 512, and 1024. Each implementation is
 # measured in its own process, so that the standard one runs where
 # OzakiScheme has not been loaded (AGENTS.md, Benchmarks). The output is the
 # benchmark section of README.md, under its own headings.
@@ -22,7 +22,7 @@ const KINDS = Sys.isapple() ? ["standard", "openblas", "accelerate"] :
     ["standard", "openblas"]
 const kind = get(ARGS, 1, "") in KINDS ? ARGS[1] : "tables"
 const arguments = ARGS[(kind == "tables" ? 1 : 2):end]
-const sizes = isempty(arguments) ? [64, 128, 256, 288, 512, 1024] :
+const sizes = isempty(arguments) ? [64, 128, 256, 352, 512, 1024] :
     parse.(Int, arguments)
 
 if kind == "accelerate"
