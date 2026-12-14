@@ -1,0 +1,10 @@
+name = "OzakiScheme"
+uuid = "859ff420-cc15-47fd-8e91-ce1cd8500550"
+authors = ["Shuhei Ohno"]
+version = "0.0.1"
+
+[compat]
+julia = "1.12"
+
+[workspace]
+projects = ["test"]
