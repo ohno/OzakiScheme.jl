@@ -91,6 +91,11 @@ function measure(::Type{T}, N) where {T}
     return results
 end
 
+# Accelerate keeps its own number of threads, which BLAS.get_num_threads
+# does not report.
+blas_threads() = kind == "accelerate" ? AppleAccelerate.get_num_threads() :
+    BLAS.get_num_threads()
+
 function environment()
     libraries = (basename(l.libname) for l in BLAS.get_config().loaded_libs)
     packages = Module[MultiFloats, BenchmarkTools, StableRNGs]
@@ -98,7 +103,7 @@ function environment()
     kind == "accelerate" && push!(packages, AppleAccelerate)
     loaded = any(id -> id.name == "OzakiScheme", keys(Base.loaded_modules))
     return "Julia $VERSION with $(Threads.nthreads()) thread(s); BLAS " *
-        "$(join(libraries, ", ")) with $(BLAS.get_num_threads()) " *
+        "$(join(libraries, ", ")) with $(blas_threads()) " *
         "thread(s); OzakiScheme $(loaded ? "" : "not ")loaded; " *
         join(("$p $(pkgversion(p))" for p in packages), ", ")
 end
