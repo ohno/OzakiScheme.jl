@@ -57,7 +57,7 @@ julia -L ozaki.jl program.jl
 or add `using OzakiScheme` to `~/.julia/config/startup.jl`. On load, one line names what is replaced:
 
 ```text
-[ Info: OzakiScheme: products of Matrix{MultiFloat{T,N}} (T = Float32, Float64; N = 2, 3, 4) use the Ozaki scheme (mode fast, min_size 288).
+[ Info: OzakiScheme: products of Matrix{MultiFloat{T,N}} (T = Float32, Float64; N = 2, 3, 4) use the Ozaki scheme (mode fast, min_size 352).
 ```
 
 | Kind          | Covered                                                                         |
@@ -67,11 +67,21 @@ or add `using OzakiScheme` to `~/.julia/config/startup.jl`. On load, one line na
 | Array types   | `Matrix` and its strided views                                                  |
 
 - A product is replaced when the smallest of its three dimensions is at least `min_size`. A matrix that contains NaN or Inf uses the standard implementation.
-- The result satisfies `err ≤ max(1, err of the standard product)` on every accuracy test matrix, where `err = max |Ĉᵢⱼ − Cᵢⱼ| / (eps(T) · (|A||B|)ᵢⱼ)` and `C` is the exact product (mode `fast` of SPEC.md).
+- The result satisfies `err ≤ max(1, err of the standard product)` on every accuracy test matrix, where `err = max |Ĉᵢⱼ − Cᵢⱼ| / (eps(T) · (|A||B|)ᵢⱼ)` and `C` is the exact product (mode `fast` of SPEC.md). The test matrices are the φ-series `(rand − 0.5)·exp(φ·randn)` with φ = 0.5 to 4 at N = 64 and 256 and with φ = 4 at N = 1024 and 2048, an 8 × 4100 × 8 product, and matrices with condition numbers up to 2^precision at N = 64. From N = 256 up, `err` is taken over the 256 elements that are hardest for the scheme.
 - The result is bitwise identical for every number of Julia and BLAS threads, and it satisfies `MultiFloats.isnormalized`.
-- Not covered: matrix-vector products and dot products; complex, sparse, and structured matrices such as `Symmetric`.
+- Not covered, and left to the standard implementation: matrix-vector products and dot products; complex, sparse, and structured matrices such as `Symmetric`; other strided arrays such as a reshaped view; element types that are not concrete.
 
-The algorithm is Ozaki scheme II (Algorithm 1 of [arXiv:2504.08009](https://arxiv.org/abs/2504.08009)): scale and truncate both matrices to integers, multiply their residues for 7 to 22 moduli below 2²² with one `Float64` GEMM each, and recover the product by the Chinese remainder theorem.
+The algorithm is Ozaki scheme II (Algorithm 1 of [arXiv:2504.08009](https://arxiv.org/abs/2504.08009)): scale and truncate both matrices to integers, multiply their residues for s moduli below 2²² with `Float64` GEMM, one call per modulus and per 2048 of the inner dimension, and recover the product by the Chinese remainder theorem.
+
+| Element type          | `Float32x2` | `Float32x3` | `Float32x4` | `Float64x2` | `Float64x3` | `Float64x4` |
+| :-------------------- | ----------: | ----------: | ----------: | ----------: | ----------: | ----------: |
+| Moduli s              |           8 |          10 |          12 |          13 |          18 |          22 |
+| Bits k kept per norm  |          87 |         109 |         131 |         142 |         197 |         241 |
+
+Two limits follow from the algorithm:
+
+- **Accuracy is relative to the norms of the rows of `A` and the columns of `B`.** Each row of `A` and each column of `B` is truncated k bits below its 2-norm, so the error of `Ĉᵢⱼ` is bounded relative to `‖A(i,:)‖₂ ‖B(:,j)‖₂`, not to `(|A||B|)ᵢⱼ`. An element far smaller than the norm of its row or column keeps fewer digits than in the standard product, and one more than k bits below it is dropped. For example, for the 400 × 400 `Float64x2` matrix `A` with `1 + x` on the diagonal and `x` elsewhere, the off-diagonal elements of `A * I` are correct to about 13 digits for `x = 1e-30` and are zero for `x = 1e-80`; the standard product returns `A`.
+- **Memory**: a p × q by q × r product allocates about `8·s·(pq + qr + pr)` bytes, which is 8.9 GB for `Float64x4` at N = 4096.
 
 ## Settings
 
@@ -79,7 +89,7 @@ Settings are read when the package loads, from environment variables and from [P
 
 | Setting    | Environment variable   | Meaning                                    | Default |
 | :--------- | :--------------------- | :----------------------------------------- | :------ |
-| `min_size` | `OZAKISCHEME_MIN_SIZE` | Smallest size replaced under `using` alone | `288`   |
+| `min_size` | `OZAKISCHEME_MIN_SIZE` | Smallest size replaced under `using` alone | `352`   |
 | `quiet`    | `OZAKISCHEME_QUIET`    | `true` suppresses `@info`                  | `false` |
 
 ```sh
@@ -99,10 +109,10 @@ The product of two N × N matrices of the φ-series `(rand − 0.5)·exp(φ·ran
 
 - The standard implementation is the generic product of LinearAlgebra, measured in a process that has not loaded OzakiScheme.
 - OzakiScheme.jl is measured with `min_size = 1`, so that it computes the product at every size.
-- With OpenBLAS, the BLAS that Julia ships, OzakiScheme.jl is faster than the standard product for every element type from N = 288 up; at N = 256 it is slower for `Float32x2`. This is why the default `min_size` is 288. Types with 3 and 4 limbs gain from smaller sizes on; lower `min_size` for them.
-- N = 4096 was not measured.
+- A time is the median of up to 100 runs within 3 seconds; a product that takes longer is timed once.
+- With OpenBLAS, the BLAS that Julia ships, OzakiScheme.jl is faster than the standard product for every element type from N = 352 up. `Float32x2` is the last type to gain: it is slower at N = 288 and level at N = 320 (last table). This is why the default `min_size` is 352. The other types gain from smaller sizes on, `Float64x2` from 256, `Float32x3` from 128, and the rest from 64; lower `min_size` for them.
 
-- Machine: Apple M6, 12 CPU threads, macOS 27.2, load average 1.69, 2.2, 2.07 before the run
+- Machine: Apple M6, 12 CPU threads, macOS 27.2, load average 1.6, 1.86, 1.98 before the run
 - Standard: Julia 1.13.4 with 1 thread(s); BLAS libopenblas64_.0.3.30.dylib with 6 thread(s); OzakiScheme not loaded; MultiFloats 3.3.2, BenchmarkTools 1.8.0, StableRNGs 1.1.0
 - OzakiScheme.jl with OpenBLAS: Julia 1.13.4 with 1 thread(s); BLAS libopenblas64_.0.3.30.dylib with 6 thread(s); OzakiScheme loaded; MultiFloats 3.3.2, BenchmarkTools 1.8.0, StableRNGs 1.1.0, OzakiScheme 0.0.1
 - OzakiScheme.jl with AppleAccelerate.jl: Julia 1.13.4 with 1 thread(s); BLAS libopenblas64_.0.3.30.dylib, Accelerate, Accelerate with 6 thread(s); OzakiScheme loaded; MultiFloats 3.3.2, BenchmarkTools 1.8.0, StableRNGs 1.1.0, OzakiScheme 0.0.1, AppleAccelerate 0.8.2
@@ -113,73 +123,79 @@ The product of two N × N matrices of the φ-series `(rand − 0.5)·exp(φ·ran
 
 | N | Standard (ms) | OzakiScheme.jl (ms) | Ratio | Decompose (ms) | GEMM (ms) | Reconstruct (ms) | err, standard | err, OzakiScheme.jl |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | **0.134** | 0.496 | 0.271 | 0.251 | 0.0666 | 0.17 | 0.83 | 0.064 |
-| 128 | **1.07** | 2.15 | 0.498 | 0.99 | 0.159 | 0.959 | 0.79 | 0.044 |
-| 256 | **8.51** | 8.91 | 0.954 | 3.85 | 0.973 | 3.91 | 0.65 | 0.026 |
-| 288 | 12.1 | **11.1** | 1.09 | 4.83 | 1.23 | 4.86 | 0.6 | 0.033 |
-| 512 | 68.1 | **38.8** | 1.76 | 14.5 | 7.35 | 12.0 | 0.81 | 0.03 |
-| 1,024 | 547.0 | **186.0** | 2.95 | 59.9 | 54.0 | 48.7 | 1.3 | 0.018 |
-| 2,048 | 4380.0 | **949.0** | 4.62 | 259.0 | 420.0 | 203.0 | 0.71 | 0.014 |
+| 64 | **0.129** | 0.526 | 0.245 | 0.266 | 0.0736 | 0.183 | 0.83 | 0.064 |
+| 128 | **1.03** | 2.5 | 0.413 | 1.21 | 0.181 | 1.08 | 0.79 | 0.044 |
+| 256 | **8.35** | 10.5 | 0.794 | 3.93 | 1.12 | 4.5 | 0.65 | 0.026 |
+| 288 | **11.9** | 13.0 | 0.917 | 4.86 | 1.42 | 4.59 | 0.6 | 0.033 |
+| 512 | 67.1 | **45.7** | 1.47 | 15.5 | 8.37 | 13.2 | 0.81 | 0.03 |
+| 1,024 | 539.0 | **232.0** | 2.33 | 71.7 | 60.9 | 56.4 | 1.3 | 0.018 |
+| 2,048 | 4330.0 | **1040.0** | 4.16 | 273.0 | 467.0 | 234.0 | 0.71 | 0.014 |
+| 4,096 | 34800.0 | **5900.0** | 5.9 | 1210.0 | 3620.0 | 985.0 | 1.4 | 0.01 |
 
 `Matrix{Float32x3}`
 
 | N | Standard (ms) | OzakiScheme.jl (ms) | Ratio | Decompose (ms) | GEMM (ms) | Reconstruct (ms) | err, standard | err, OzakiScheme.jl |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | **0.553** | 0.639 | 0.865 | 0.281 | 0.0841 | 0.24 | 0.17 | 0.013 |
-| 128 | 4.43 | **2.98** | 1.49 | 1.52 | 0.214 | 1.23 | 0.15 | 0.012 |
-| 256 | 35.2 | **12.4** | 2.84 | 4.26 | 1.29 | 4.53 | 0.14 | 0.0052 |
-| 288 | 50.0 | **15.3** | 3.27 | 5.19 | 1.59 | 4.4 | 0.13 | 0.008 |
-| 512 | 282.0 | **52.0** | 5.42 | 16.8 | 9.61 | 13.9 | 0.21 | 0.012 |
-| 1,024 | 2280.0 | **241.0** | 9.46 | 68.0 | 71.7 | 57.2 | 0.18 | 0.005 |
-| 2,048 | 18100.0 | **1140.0** | 15.8 | 278.0 | 562.0 | 225.0 | 0.18 | 0.0027 |
+| 64 | **0.556** | 0.695 | 0.8 | 0.299 | 0.0934 | 0.26 | 0.17 | 0.013 |
+| 128 | 4.38 | **3.25** | 1.35 | 1.63 | 0.233 | 1.37 | 0.15 | 0.012 |
+| 256 | 35.0 | **13.7** | 2.55 | 4.45 | 1.43 | 3.85 | 0.14 | 0.0052 |
+| 288 | 49.6 | **16.9** | 2.94 | 5.49 | 1.77 | 4.68 | 0.13 | 0.008 |
+| 512 | 279.0 | **56.9** | 4.91 | 17.8 | 10.4 | 15.1 | 0.21 | 0.012 |
+| 1,024 | 2240.0 | **263.0** | 8.49 | 72.2 | 78.1 | 62.3 | 0.18 | 0.005 |
+| 2,048 | 17800.0 | **1250.0** | 14.3 | 305.0 | 600.0 | 245.0 | 0.18 | 0.0027 |
+| 4,096 | 141000.0 | **7040.0** | 20.1 | 1190.0 | 4670.0 | 983.0 | 0.14 | 0.0026 |
 
 `Matrix{Float32x4}`
 
 | N | Standard (ms) | OzakiScheme.jl (ms) | Ratio | Decompose (ms) | GEMM (ms) | Reconstruct (ms) | err, standard | err, OzakiScheme.jl |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | 1.36 | **0.743** | 1.84 | 0.351 | 0.103 | 0.289 | 0.021 | 0.0019 |
-| 128 | 10.8 | **3.62** | 2.97 | 1.78 | 0.265 | 1.54 | 0.024 | 0.0028 |
-| 256 | 86.2 | **15.2** | 5.67 | 5.04 | 1.58 | 4.49 | 0.026 | 0.001 |
-| 288 | 123.0 | **18.6** | 6.6 | 6.23 | 1.97 | 5.48 | 0.02 | 0.0014 |
-| 512 | 689.0 | **63.2** | 10.9 | 19.7 | 11.9 | 17.6 | 0.02 | 0.0013 |
-| 1,024 | 5510.0 | **289.0** | 19.0 | 79.4 | 89.5 | 71.9 | 0.026 | 0.00081 |
-| 2,048 | 44000.0 | **1400.0** | 31.3 | 320.0 | 692.0 | 286.0 | 0.03 | 0.00068 |
+| 64 | 1.31 | **0.906** | 1.45 | 0.438 | 0.122 | 0.338 | 0.021 | 0.0019 |
+| 128 | 10.5 | **3.98** | 2.64 | 1.96 | 0.283 | 1.73 | 0.024 | 0.0028 |
+| 256 | 84.2 | **16.8** | 5.02 | 6.25 | 1.72 | 5.26 | 0.026 | 0.001 |
+| 288 | 120.0 | **20.6** | 5.81 | 7.89 | 2.13 | 6.39 | 0.02 | 0.0014 |
+| 512 | 675.0 | **69.5** | 9.7 | 24.9 | 12.8 | 21.0 | 0.02 | 0.0013 |
+| 1,024 | 5410.0 | **334.0** | 16.2 | 102.0 | 95.3 | 87.1 | 0.026 | 0.00081 |
+| 2,048 | 43100.0 | **1560.0** | 27.6 | 408.0 | 738.0 | 348.0 | 0.03 | 0.00068 |
+| 4,096 | 344000.0 | **8850.0** | 38.9 | 1600.0 | 5820.0 | 1390.0 | 0.018 | 0.00023 |
 
 `Matrix{Float64x2}`
 
 | N | Standard (ms) | OzakiScheme.jl (ms) | Ratio | Decompose (ms) | GEMM (ms) | Reconstruct (ms) | err, standard | err, OzakiScheme.jl |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | **0.266** | 0.752 | 0.354 | 0.361 | 0.112 | 0.263 | 0.52 | 0.051 |
-| 128 | **2.13** | 3.4 | 0.626 | 1.74 | 0.287 | 1.35 | 0.66 | 0.041 |
-| 256 | 17.0 | **14.3** | 1.19 | 5.48 | 1.73 | 4.25 | 0.98 | 0.036 |
-| 288 | 24.3 | **17.6** | 1.38 | 6.84 | 2.21 | 5.0 | 0.8 | 0.035 |
-| 512 | 137.0 | **61.5** | 2.22 | 21.2 | 13.1 | 16.4 | 0.74 | 0.032 |
-| 1,024 | 1090.0 | **299.0** | 3.65 | 85.2 | 99.0 | 68.0 | 0.89 | 0.021 |
-| 2,048 | 8760.0 | **1460.0** | 5.99 | 347.0 | 760.0 | 273.0 | 0.92 | 0.016 |
+| 64 | **0.268** | 0.823 | 0.325 | 0.403 | 0.136 | 0.278 | 0.52 | 0.051 |
+| 128 | **2.12** | 3.7 | 0.573 | 1.86 | 0.309 | 1.52 | 0.66 | 0.041 |
+| 256 | 16.9 | **15.6** | 1.09 | 5.69 | 1.87 | 4.34 | 0.98 | 0.036 |
+| 288 | 24.1 | **19.1** | 1.26 | 7.15 | 2.31 | 5.24 | 0.8 | 0.035 |
+| 512 | 135.0 | **65.7** | 2.06 | 22.9 | 13.9 | 17.4 | 0.74 | 0.032 |
+| 1,024 | 1080.0 | **322.0** | 3.37 | 94.8 | 104.0 | 72.4 | 0.89 | 0.021 |
+| 2,048 | 8690.0 | **1580.0** | 5.49 | 389.0 | 809.0 | 291.0 | 0.92 | 0.016 |
+| 4,096 | 69600.0 | **9040.0** | 7.7 | 1510.0 | 6230.0 | 1170.0 | 1.8 | 0.011 |
 
 `Matrix{Float64x3}`
 
 | N | Standard (ms) | OzakiScheme.jl (ms) | Ratio | Decompose (ms) | GEMM (ms) | Reconstruct (ms) | err, standard | err, OzakiScheme.jl |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | 3.27 | **0.983** | 3.33 | 0.372 | 0.159 | 0.391 | 0.13 | 0.008 |
-| 128 | 26.7 | **4.48** | 5.97 | 1.88 | 0.411 | 2.03 | 0.16 | 0.009 |
-| 256 | 215.0 | **18.8** | 11.4 | 6.01 | 2.54 | 6.23 | 0.16 | 0.0076 |
-| 288 | 307.0 | **22.8** | 13.5 | 7.37 | 3.2 | 7.65 | 0.16 | 0.0055 |
-| 512 | 1730.0 | **82.0** | 21.1 | 23.2 | 19.0 | 25.4 | 0.19 | 0.013 |
-| 1,024 | 13900.0 | **414.0** | 33.6 | 98.5 | 142.0 | 104.0 | 0.17 | 0.0051 |
-| 2,048 | 112000.0 | **2000.0** | 56.1 | 397.0 | 1080.0 | 415.0 | 0.2 | 0.0038 |
+| 64 | 3.27 | **1.07** | 3.04 | 0.438 | 0.168 | 0.446 | 0.13 | 0.008 |
+| 128 | 26.6 | **5.39** | 4.93 | 2.17 | 0.433 | 2.44 | 0.16 | 0.009 |
+| 256 | 214.0 | **21.6** | 9.9 | 6.55 | 2.61 | 7.16 | 0.16 | 0.0076 |
+| 288 | 305.0 | **26.4** | 11.6 | 8.22 | 3.29 | 8.86 | 0.16 | 0.0055 |
+| 512 | 1720.0 | **93.8** | 18.4 | 25.5 | 19.5 | 29.8 | 0.19 | 0.013 |
+| 1,024 | 13800.0 | **444.0** | 31.1 | 107.0 | 147.0 | 126.0 | 0.17 | 0.0051 |
+| 2,048 | 111000.0 | **2220.0** | 49.9 | 455.0 | 1150.0 | 548.0 | 0.2 | 0.0038 |
+| 4,096 | 889000.0 | **12700.0** | 69.9 | 1790.0 | 9090.0 | 2230.0 | 0.15 | 0.0025 |
 
 `Matrix{Float64x4}`
 
 | N | Standard (ms) | OzakiScheme.jl (ms) | Ratio | Decompose (ms) | GEMM (ms) | Reconstruct (ms) | err, standard | err, OzakiScheme.jl |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | 5.09 | **1.37** | 3.7 | 0.563 | 0.206 | 0.604 | 0.022 | 0.0022 |
-| 128 | 41.0 | **7.0** | 5.85 | 2.81 | 0.53 | 3.29 | 0.021 | 0.0024 |
-| 256 | 324.0 | **28.8** | 11.3 | 9.19 | 3.34 | 9.6 | 0.034 | 0.0031 |
-| 288 | 461.0 | **34.7** | 13.3 | 11.5 | 4.2 | 12.0 | 0.028 | 0.0014 |
-| 512 | 2600.0 | **125.0** | 20.9 | 36.1 | 24.7 | 40.1 | 0.054 | 0.002 |
-| 1,024 | 20900.0 | **564.0** | 37.1 | 146.0 | 184.0 | 158.0 | 0.037 | 0.00092 |
-| 2,048 | 168000.0 | **2740.0** | 61.3 | 591.0 | 1400.0 | 635.0 | 0.02 | 0.00081 |
+| 64 | 5.08 | **1.45** | 3.5 | 0.596 | 0.229 | 0.606 | 0.022 | 0.0022 |
+| 128 | 40.7 | **7.18** | 5.67 | 2.55 | 0.524 | 3.33 | 0.021 | 0.0024 |
+| 256 | 323.0 | **28.8** | 11.2 | 9.03 | 3.22 | 9.59 | 0.034 | 0.0031 |
+| 288 | 459.0 | **34.9** | 13.2 | 11.4 | 4.07 | 11.8 | 0.028 | 0.0014 |
+| 512 | 2590.0 | **122.0** | 21.2 | 35.2 | 24.0 | 39.7 | 0.054 | 0.002 |
+| 1,024 | 20900.0 | **559.0** | 37.4 | 144.0 | 180.0 | 161.0 | 0.037 | 0.00092 |
+| 2,048 | 167000.0 | **2730.0** | 61.1 | 602.0 | 1380.0 | 641.0 | 0.02 | 0.00081 |
+| 4,096 | 1.36e6 | **15700.0** | 86.2 | 2340.0 | 11300.0 | 2680.0 | 0.02 | 0.00042 |
 
 ### AppleAccelerate.jl
 
@@ -187,79 +203,101 @@ The product of two N × N matrices of the φ-series `(rand − 0.5)·exp(φ·ran
 
 | N | Standard (ms) | OzakiScheme.jl (ms) | Ratio | Decompose (ms) | GEMM (ms) | Reconstruct (ms) | err, standard | err, OzakiScheme.jl |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | **0.134** | 0.436 | 0.307 | 0.252 | 0.0109 | 0.167 | 0.83 | 0.064 |
-| 128 | **1.07** | 1.68 | 0.638 | 0.924 | 0.0632 | 0.638 | 0.79 | 0.044 |
-| 256 | 8.51 | **6.91** | 1.23 | 3.68 | 0.495 | 2.68 | 0.65 | 0.026 |
-| 288 | 12.1 | **8.64** | 1.4 | 4.53 | 0.64 | 3.32 | 0.6 | 0.033 |
-| 512 | 68.1 | **31.3** | 2.18 | 14.6 | 4.13 | 11.8 | 0.81 | 0.03 |
-| 1,024 | 547.0 | **134.0** | 4.09 | 58.2 | 26.3 | 48.0 | 1.3 | 0.018 |
-| 2,048 | 4380.0 | **700.0** | 6.26 | 259.0 | 223.0 | 202.0 | 0.71 | 0.014 |
+| 64 | **0.129** | 0.478 | 0.269 | 0.267 | 0.0122 | 0.191 | 0.83 | 0.064 |
+| 128 | **1.03** | 1.83 | 0.565 | 0.996 | 0.0718 | 0.732 | 0.79 | 0.044 |
+| 256 | 8.35 | **7.84** | 1.07 | 4.08 | 0.57 | 3.1 | 0.65 | 0.026 |
+| 288 | 11.9 | **9.38** | 1.27 | 4.86 | 0.717 | 3.73 | 0.6 | 0.033 |
+| 512 | 67.1 | **35.4** | 1.89 | 16.1 | 6.75 | 13.3 | 0.81 | 0.03 |
+| 1,024 | 539.0 | **224.0** | 2.41 | 71.5 | 30.1 | 56.3 | 1.3 | 0.018 |
+| 2,048 | 4330.0 | **783.0** | 5.52 | 286.0 | 251.0 | 234.0 | 0.71 | 0.014 |
+| 4,096 | 34800.0 | **4310.0** | 8.07 | 1200.0 | 2100.0 | 986.0 | 1.4 | 0.01 |
 
 `Matrix{Float32x3}`
 
 | N | Standard (ms) | OzakiScheme.jl (ms) | Ratio | Decompose (ms) | GEMM (ms) | Reconstruct (ms) | err, standard | err, OzakiScheme.jl |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | **0.553** | 0.573 | 0.965 | 0.281 | 0.0135 | 0.241 | 0.17 | 0.013 |
-| 128 | 4.43 | **2.04** | 2.17 | 1.04 | 0.0806 | 0.894 | 0.15 | 0.012 |
-| 256 | 35.2 | **8.51** | 4.13 | 4.13 | 0.647 | 3.53 | 0.14 | 0.0052 |
-| 288 | 50.0 | **10.5** | 4.78 | 5.11 | 0.794 | 4.29 | 0.13 | 0.008 |
-| 512 | 282.0 | **36.2** | 7.78 | 16.7 | 5.33 | 13.9 | 0.21 | 0.012 |
-| 1,024 | 2280.0 | **161.0** | 14.2 | 68.7 | 33.9 | 57.3 | 0.18 | 0.005 |
-| 2,048 | 18100.0 | **811.0** | 22.3 | 274.0 | 285.0 | 226.0 | 0.18 | 0.0027 |
+| 64 | **0.556** | 0.62 | 0.897 | 0.303 | 0.0249 | 0.262 | 0.17 | 0.013 |
+| 128 | 4.38 | **2.23** | 1.97 | 1.12 | 0.0897 | 0.974 | 0.15 | 0.012 |
+| 256 | 35.0 | **9.13** | 3.83 | 4.44 | 0.714 | 3.84 | 0.14 | 0.0052 |
+| 288 | 49.6 | **11.2** | 4.42 | 5.49 | 0.882 | 4.67 | 0.13 | 0.008 |
+| 512 | 279.0 | **39.5** | 7.06 | 17.9 | 5.91 | 15.1 | 0.21 | 0.012 |
+| 1,024 | 2240.0 | **173.0** | 12.9 | 72.4 | 37.5 | 62.3 | 0.18 | 0.005 |
+| 2,048 | 17800.0 | **880.0** | 20.3 | 306.0 | 317.0 | 245.0 | 0.18 | 0.0027 |
+| 4,096 | 141000.0 | **4860.0** | 29.1 | 1190.0 | 2610.0 | 986.0 | 0.14 | 0.0026 |
 
 `Matrix{Float32x4}`
 
 | N | Standard (ms) | OzakiScheme.jl (ms) | Ratio | Decompose (ms) | GEMM (ms) | Reconstruct (ms) | err, standard | err, OzakiScheme.jl |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | 1.36 | **0.67** | 2.04 | 0.354 | 0.0167 | 0.289 | 0.021 | 0.0019 |
-| 128 | 10.8 | **2.49** | 4.33 | 1.25 | 0.0982 | 1.1 | 0.024 | 0.0028 |
-| 256 | 86.2 | **10.4** | 8.29 | 4.93 | 0.792 | 4.41 | 0.026 | 0.001 |
-| 288 | 123.0 | **12.9** | 9.54 | 6.16 | 0.975 | 5.46 | 0.02 | 0.0014 |
-| 512 | 689.0 | **44.4** | 15.5 | 19.7 | 6.54 | 17.8 | 0.02 | 0.0013 |
-| 1,024 | 5510.0 | **195.0** | 28.2 | 79.5 | 61.4 | 71.9 | 0.026 | 0.00081 |
-| 2,048 | 44000.0 | **977.0** | 45.1 | 320.0 | 349.0 | 286.0 | 0.03 | 0.00068 |
+| 64 | 1.31 | **0.816** | 1.61 | 0.418 | 0.0176 | 0.336 | 0.021 | 0.0019 |
+| 128 | 10.5 | **3.05** | 3.44 | 1.58 | 0.107 | 1.29 | 0.024 | 0.0028 |
+| 256 | 84.2 | **12.6** | 6.68 | 6.26 | 0.997 | 5.23 | 0.026 | 0.001 |
+| 288 | 120.0 | **15.5** | 7.71 | 7.83 | 1.06 | 6.37 | 0.02 | 0.0014 |
+| 512 | 675.0 | **54.0** | 12.5 | 24.8 | 7.09 | 21.6 | 0.02 | 0.0013 |
+| 1,024 | 5410.0 | **234.0** | 23.1 | 100.0 | 53.7 | 86.9 | 0.026 | 0.00081 |
+| 2,048 | 43100.0 | **1150.0** | 37.5 | 411.0 | 382.0 | 347.0 | 0.03 | 0.00068 |
+| 4,096 | 344000.0 | **6220.0** | 55.4 | 1580.0 | 3140.0 | 1390.0 | 0.018 | 0.00023 |
 
 `Matrix{Float64x2}`
 
 | N | Standard (ms) | OzakiScheme.jl (ms) | Ratio | Decompose (ms) | GEMM (ms) | Reconstruct (ms) | err, standard | err, OzakiScheme.jl |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | **0.266** | 0.667 | 0.399 | 0.364 | 0.0176 | 0.262 | 0.52 | 0.051 |
-| 128 | **2.13** | 2.43 | 0.875 | 1.29 | 0.107 | 1.0 | 0.66 | 0.041 |
-| 256 | 17.0 | **10.4** | 1.64 | 5.14 | 0.863 | 4.11 | 0.98 | 0.036 |
-| 288 | 24.3 | **12.8** | 1.9 | 6.46 | 1.07 | 4.94 | 0.8 | 0.035 |
-| 512 | 137.0 | **44.5** | 3.07 | 20.7 | 7.09 | 16.5 | 0.74 | 0.032 |
-| 1,024 | 1090.0 | **203.0** | 5.38 | 83.5 | 47.6 | 68.2 | 0.89 | 0.021 |
-| 2,048 | 8760.0 | **1030.0** | 8.5 | 340.0 | 382.0 | 273.0 | 0.92 | 0.016 |
+| 64 | **0.268** | 0.73 | 0.367 | 0.398 | 0.0329 | 0.277 | 0.52 | 0.051 |
+| 128 | **2.12** | 2.64 | 0.801 | 1.43 | 0.116 | 1.1 | 0.66 | 0.041 |
+| 256 | 16.9 | **11.1** | 1.53 | 5.68 | 0.935 | 4.34 | 0.98 | 0.036 |
+| 288 | 24.1 | **13.7** | 1.76 | 7.09 | 1.16 | 5.23 | 0.8 | 0.035 |
+| 512 | 135.0 | **48.1** | 2.81 | 22.8 | 7.68 | 17.4 | 0.74 | 0.032 |
+| 1,024 | 1080.0 | **220.0** | 4.92 | 92.4 | 49.8 | 72.5 | 0.89 | 0.021 |
+| 2,048 | 8690.0 | **1110.0** | 7.86 | 395.0 | 413.0 | 290.0 | 0.92 | 0.016 |
+| 4,096 | 69600.0 | **6160.0** | 11.3 | 1540.0 | 3460.0 | 1170.0 | 1.8 | 0.011 |
 
 `Matrix{Float64x3}`
 
 | N | Standard (ms) | OzakiScheme.jl (ms) | Ratio | Decompose (ms) | GEMM (ms) | Reconstruct (ms) | err, standard | err, OzakiScheme.jl |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | 3.27 | **0.861** | 3.8 | 0.371 | 0.0244 | 0.39 | 0.13 | 0.008 |
-| 128 | 26.7 | **3.34** | 8.0 | 1.41 | 0.152 | 1.56 | 0.16 | 0.009 |
-| 256 | 215.0 | **13.4** | 16.0 | 5.5 | 1.25 | 6.41 | 0.16 | 0.0076 |
-| 288 | 307.0 | **16.2** | 19.0 | 6.7 | 1.73 | 7.57 | 0.16 | 0.0055 |
-| 512 | 1730.0 | **57.6** | 30.1 | 22.2 | 10.1 | 25.0 | 0.19 | 0.013 |
-| 1,024 | 13900.0 | **274.0** | 50.8 | 94.5 | 66.6 | 103.0 | 0.17 | 0.0051 |
-| 2,048 | 112000.0 | **1350.0** | 82.8 | 387.0 | 542.0 | 415.0 | 0.2 | 0.0038 |
+| 64 | 3.27 | **0.947** | 3.45 | 0.431 | 0.0257 | 0.45 | 0.13 | 0.008 |
+| 128 | 26.6 | **3.77** | 7.05 | 1.56 | 0.16 | 1.81 | 0.16 | 0.009 |
+| 256 | 214.0 | **14.8** | 14.5 | 6.06 | 1.38 | 7.18 | 0.16 | 0.0076 |
+| 288 | 305.0 | **18.3** | 16.7 | 7.49 | 1.86 | 8.95 | 0.16 | 0.0055 |
+| 512 | 1720.0 | **65.0** | 26.5 | 24.0 | 10.6 | 29.8 | 0.19 | 0.013 |
+| 1,024 | 13800.0 | **317.0** | 43.7 | 102.0 | 67.4 | 126.0 | 0.17 | 0.0051 |
+| 2,048 | 111000.0 | **1570.0** | 70.5 | 428.0 | 571.0 | 546.0 | 0.2 | 0.0038 |
+| 4,096 | 889000.0 | **8740.0** | 102.0 | 1710.0 | 4930.0 | 2170.0 | 0.15 | 0.0025 |
 
 `Matrix{Float64x4}`
 
 | N | Standard (ms) | OzakiScheme.jl (ms) | Ratio | Decompose (ms) | GEMM (ms) | Reconstruct (ms) | err, standard | err, OzakiScheme.jl |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | 5.09 | **1.27** | 4.02 | 0.543 | 0.0311 | 0.6 | 0.022 | 0.0022 |
-| 128 | 41.0 | **4.82** | 8.49 | 2.15 | 0.195 | 2.37 | 0.021 | 0.0024 |
-| 256 | 324.0 | **20.2** | 16.0 | 8.58 | 1.85 | 9.43 | 0.034 | 0.0031 |
-| 288 | 461.0 | **24.9** | 18.5 | 10.7 | 2.29 | 11.9 | 0.028 | 0.0014 |
-| 512 | 2600.0 | **87.1** | 29.9 | 34.1 | 13.1 | 38.8 | 0.054 | 0.002 |
-| 1,024 | 20900.0 | **385.0** | 54.3 | 139.0 | 82.8 | 157.0 | 0.037 | 0.00092 |
-| 2,048 | 168000.0 | **1930.0** | 87.2 | 561.0 | 706.0 | 631.0 | 0.02 | 0.00081 |
+| 64 | 5.08 | **1.29** | 3.94 | 0.59 | 0.0778 | 0.616 | 0.022 | 0.0022 |
+| 128 | 40.7 | **5.2** | 7.84 | 2.29 | 0.197 | 2.41 | 0.021 | 0.0024 |
+| 256 | 323.0 | **20.7** | 15.6 | 8.48 | 1.84 | 9.7 | 0.034 | 0.0031 |
+| 288 | 459.0 | **24.7** | 18.6 | 10.5 | 2.31 | 11.8 | 0.028 | 0.0014 |
+| 512 | 2590.0 | **87.7** | 29.6 | 33.6 | 13.0 | 39.7 | 0.054 | 0.002 |
+| 1,024 | 20900.0 | **388.0** | 53.8 | 137.0 | 86.8 | 161.0 | 0.037 | 0.00092 |
+| 2,048 | 167000.0 | **1970.0** | 84.5 | 570.0 | 710.0 | 648.0 | 0.02 | 0.00081 |
+| 4,096 | 1.36e6 | **10800.0** | 125.0 | 2390.0 | 6770.0 | 2670.0 | 0.02 | 0.00042 |
+
+### Around `min_size`
+
+A second run of the same benchmark for `Matrix{Float32x2}`, the last type to gain, between N = 288 and 448.
+
+- Machine: Apple M6, 12 CPU threads, macOS 27.2, load average 1.31, 1.97, 2.12 before the run
+
+| N | Standard (ms) | OzakiScheme.jl, OpenBLAS (ms) | Ratio | OzakiScheme.jl, AppleAccelerate.jl (ms) | Ratio |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 288 | 12.1 | 13.0 | 0.93 | **9.47** | 1.28 |
+| 320 | 16.6 | 16.6 | 0.999 | **12.0** | 1.38 |
+| 352 | 22.1 | 20.1 | 1.1 | **14.4** | 1.54 |
+| 384 | 28.7 | 23.9 | 1.2 | **17.6** | 1.63 |
+| 416 | 36.5 | 28.8 | 1.27 | **20.6** | 1.77 |
+| 448 | 45.6 | 33.6 | 1.36 | **24.6** | 1.86 |
 
 Reproduce the tables with:
 
 ```sh
 julia --project=benchmark --startup-file=no -e 'using Pkg; Pkg.instantiate()'
-julia --project=benchmark --startup-file=no benchmark/matmul.jl 64 128 256 288 512 1024 2048
+julia --project=benchmark --startup-file=no benchmark/matmul.jl 64 128 256 288 512 1024 2048 4096
+julia --project=benchmark --startup-file=no benchmark/matmul.jl 288 320 352 384 416 448
 ```
 
 ## Development
