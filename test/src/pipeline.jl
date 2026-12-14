@@ -307,6 +307,17 @@ end
     # Beyond it the result is infinite.
     Chat = ozaki(fill(power(top ÷ 2), 1, 1), fill(-power(top ÷ 2), 1, 1))
     @test all(==(F(-Inf)), limbs(only(Chat)))
+    # The largest numbers of T, less than half a unit in the last place
+    # above floatmax(F): x / 2 + x / 2 is x, as in the standard product.
+    # In the second one every limb is the largest below its tie.
+    p, N = precision(F), length(limbs(zero(T)))
+    largest = ntuple(i -> prevfloat(F(2)^(top - (i - 1) * (p + 1))), N)
+    for x in (T(ntuple(i -> i > 2 ? zero(F) : largest[i], N)), T(largest))
+        A = fill(T(map(limb -> limb / 2, limbs(x))), 1, 2)
+        B = fill(one(T), 2, 1)
+        @test isfinite(x) && MultiFloats.isnormalized(x)
+        @test only(ozaki(A, B)) === x && only(standard(A, B)) === x
+    end
 end
 
 # SPEC.md, Tests, Edge cases: the inner dimension crosses block boundaries
