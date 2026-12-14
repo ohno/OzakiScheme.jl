@@ -13,6 +13,10 @@ include(joinpath(@__DIR__, "..", "scope.jl"))
 include(joinpath(@__DIR__, "..", "inside.jl"))
 include(joinpath(@__DIR__, "..", "fresh.jl"))
 
+# 1/2 with the limbs (0, 1/2, 0, ...), which MultiFloats does not produce.
+unnormalized(::Type{MultiFloat{F, N}}) where {F, N} =
+    MultiFloat{F, N}(ntuple(l -> F(l == 2) / 2, N))
+
 # The products of SPEC.md, Scope, on matrices of sizes 12 to 14.
 small(T) = scope(scope_matrices(T, 12, 14, 13))
 
@@ -151,6 +155,23 @@ end
         @test same(() -> A_x * B) && same(() -> A * B_x)
         @test any(isnan, A_x * B) || any(isinf, A_x * B)
     end
+    # A finite number that is not normalized: its leading limb does not
+    # give its magnitude.
+    for (i, j) in ((1, 1), (12, 14))
+        A_x, B_x = copy(A), copy(B)
+        A_x[i, j] = B_x[j, i] = unnormalized(T)
+        @test !MultiFloats.isnormalized(A_x[i, j]) && isfinite(A_x[i, j])
+        @test same(() -> A_x * B) && same(() -> A * B_x)
+        @test same(() -> mul!(copy(C), A_x, B, 3, -2))
+    end
+    # NaN and Inf in C, which is a matrix of the product unless beta = 0.
+    for x in (NaN, Inf), (i, j) in ((1, 1), (12, 12))
+        C_x = copy(C)
+        C_x[i, j] = x
+        @test same(() -> mul!(copy(C_x), A, B, 3, -2))
+        @test !same(() -> mul!(copy(C_x), A, B, 3, 0))
+        @test !same(() -> mul!(copy(C_x), A, B))
+    end
     # alpha = 0: C beta, also where A B overflows.
     @test same(() -> mul!(copy(C), A, B, 0, -2))
     @test mul!(copy(C), A, B, 0, -2) == -2 .* C
@@ -226,6 +247,10 @@ end
         end
     end
     @test ENABLED[] && OzakiScheme.gemm_is_exact()
+    # A GEMM that throws fails the check as well, and loading goes on.
+    @test OzakiScheme.checked() && OzakiScheme.checked(() -> true)
+    @test !OzakiScheme.checked(() -> false)
+    @test !OzakiScheme.checked(() -> error("no GEMM"))
 end
 
 # SPEC.md, Behavior: nothing is printed during precompilation. A package

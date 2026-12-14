@@ -1,5 +1,5 @@
 using LinearAlgebra: LinearAlgebra
-using MultiFloats: MultiFloat
+using MultiFloats: MultiFloats, MultiFloat
 
 # SPEC.md, Scope: the element types replaced under `using`.
 const Replaced = Union{
@@ -17,9 +17,15 @@ const MatrixOrView{T} = Union{
     Matrix{T}, SubArray{T, 2, <:Array, <:Tuple{Vararg{Base.RangeIndex}}},
 }
 
+# A number the Ozaki scheme takes: shift and truncate! read the magnitude
+# of a number from its leading limb, which holds for a normalized number
+# only, not for one such as MultiFloat((0.0, 0.5)).
+usable(x) = isfinite(x) && MultiFloats.isnormalized(x)
+
 # SPEC.md, Behavior and Scope: the products the Ozaki scheme computes. An
-# element type such as Union{Float64x2, Float64x4} is not one of Replaced.
-function replaces(C, tA, tB, A, B, alpha)
+# element type such as Union{Float64x2, Float64x4} is not one of Replaced,
+# and C is a matrix of the product where beta is not 0.
+function replaces(C, tA, tB, A, B, alpha, beta)
     ENABLED[] && isconcretetype(eltype(C)) || return false
     tA in "NTC" && tB in "NTC" || return false
     p, q = size(A, tA == 'N' ? 1 : 2), size(A, tA == 'N' ? 2 : 1)
@@ -27,11 +33,12 @@ function replaces(C, tA, tB, A, B, alpha)
     return size(C) == (p, r) && size(B, tB == 'N' ? 1 : 2) == q &&
         min(p, q, r) >= max(MIN_SIZE[], 1) &&
         !iszero(alpha) && isfinite(alpha) &&
-        all(isfinite, A) && all(isfinite, B)
+        (iszero(beta) || all(isfinite, C)) &&
+        all(usable, A) && all(usable, B)
 end
 
 matmul!(standard, C, tA, tB, A, B, alpha, beta) =
-    replaces(C, tA, tB, A, B, alpha) ?
+    replaces(C, tA, tB, A, B, alpha, beta) ?
     ozaki!(C, tA, tB, A, B, alpha, beta) : standard()
 
 # The methods of LinearAlgebra that the methods below take over.
@@ -98,11 +105,20 @@ end
 
 precompiling() = ccall(:jl_generating_output, Cint, ()) == 1
 
+# SPEC.md, Behavior: the exactness check fails as well where GEMM throws.
+function checked(check = gemm_is_exact)
+    return try
+        check()
+    catch
+        false
+    end
+end
+
 # While a package that depends on this one is precompiled, nothing is
 # printed, and no preference is read: Preferences.jl would record it in
 # the cache of that package.
 function __init__()
-    ENABLED[] = gemm_is_exact()
+    ENABLED[] = checked()
     precompiling() && return nothing
     configure!()
     return report()
