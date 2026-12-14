@@ -3,7 +3,15 @@ uuid = "859ff420-cc15-47fd-8e91-ce1cd8500550"
 authors = ["Shuhei Ohno"]
 version = "0.0.1"
 
+[deps]
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+MultiFloats = "bdf0d083-296b-4888-a5b6-7498122e68a5"
+Preferences = "21216c6a-2e73-6563-6e65-726566657250"
+
 [compat]
+LinearAlgebra = "1"
+MultiFloats = "3.3"
+Preferences = "1"
 julia = "1.12"
 
 [workspace]
