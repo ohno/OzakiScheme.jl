@@ -1,0 +1,100 @@
+using OzakiScheme
+using Test
+
+using MultiFloats: MultiFloats, Float64x2, MultiFloat
+using OzakiScheme: MODULI, Moduli, axpby, crt!, limbs, multifloat, radix
+using OzakiScheme: reconstruct!, symmod
+using StableRNGs: StableRNG
+
+include(joinpath(@__DIR__, "..", "matrices.jl"))
+include(joinpath(@__DIR__, "..", "reference.jl"))
+
+@testset "crt!, s = $s" for s in (1, 2, 7, 9, 11, 12, 17, 22, 32)
+    rng = StableRNG(s)
+    moduli = MODULI[s]
+    m = BigInt.(moduli.m)
+    M = prod(m)
+    Z, r = fill(NaN, length(moduli.mu)), fill(NaN, s)
+    # |X| <= 2^(2k) <= M / 4 by the choice of k; the limits and random X.
+    limit = big(2)^(2 * moduli.k)
+    X = [0, 1, -1, limit, -limit, limit - 1, 1 - limit]
+    append!(X, rand(rng, -limit:limit, 500))
+    for x in X
+        # Residues as GEMM returns them: any representative of x mod m_t
+        # up to the limit of symmod, 2^53 - 2 m_t.
+        for t in 1:s
+            j = rand(rng, (0, 0, 1, -1, (2^53 - 3 * m[t]) ÷ m[t]))
+            r[t] = symmod(x, m[t]) + j * m[t]
+        end
+        @test crt!(Z, r, moduli) === Z
+        # Exactness: the reconstructed integer equals x.
+        @test integer(Z) == x
+        @test all(abs.(Z[1:(end - 1)]) .<= radix / 2)
+    end
+end
+
+# The digits of some integers below radix^l, random and with the patterns
+# that strain normalization: digits at the limits, gaps, one digit.
+function digit_patterns(rng, l)
+    Z = Vector{Float64}[]
+    for n in 1:l, _ in 1:20
+        z = Float64.(rand(rng, (-2^23):(2^23), n))
+        push!(Z, z, [z[1:(n - 1)]; 1.0], [fill(-2.0^23, n - 1); 1.0])
+        push!(Z, [zeros(n - 1); z[n]], [z[1]; zeros(n - 1)])
+        n > 1 && push!(Z, [z[1]; zeros(n - 2); 3.0])
+    end
+    return [[z; zeros(l - length(z))] for z in Z]
+end
+
+@testset "multifloat, $T" for T in TYPES
+    rng = StableRNG(5)
+    l = length(Moduli(T).mu)
+    worst = 0.0
+    for Z in digit_patterns(rng, l), g in (0, 1, -7, 30)
+        # Scaled to about 2^g, within the range of Float32.
+        g -= 24 * something(findlast(!iszero, Z), 0)
+        x = multifloat(T, Z, g)
+        @test x isa T && MultiFloats.isnormalized(x)
+        X = big(integer(Z)) * big(2.0)^g
+        worst = max(worst, err([x], [X], [abs(X)]))
+    end
+    # In units of eps(T) |x|. The N + 2 leading terms are normalized and
+    # the limbs below the N-th are dropped: at most half a unit in the
+    # last place of the N-th limb, 2^-N. Measured (Julia 1.13.4): 0.113,
+    # 0.030, and 0.0067 for N = 2, 3, and 4.
+    @test worst <= 2.0^-length(limbs(zero(T)))
+    @test multifloat(T, zeros(l), 5) === zero(T)
+    # Integers that fit T are reconstructed exactly.
+    for x in (1, -1, 12345, 2^24, 2^24 + 1, -2^40 - 1)
+        Z = Float64[digits(abs(x); base = 2^24, pad = l)...] .* sign(x)
+        @test multifloat(T, Z, -3) == T(Float64(x)) / 8
+    end
+end
+
+@testset "axpby" begin
+    x, c = Float64x2(3) / 7, Float64x2(5) / 9
+    @test axpby(x, true, c, false) === x
+    @test axpby(x, 2, c, false) === x * 2
+    @test axpby(x, 2, c, -3) === x * 2 + c * -3
+    # As in LinearAlgebra.mul!, beta = 0 ignores C, even a NaN.
+    @test axpby(x, true, Float64x2(NaN), false) === x
+    @test isnan(axpby(x, true, Float64x2(NaN), 1))
+end
+
+@testset "reconstruct!, $T" for T in TYPES
+    moduli = Moduli(T)
+    m = BigInt.(moduli.m)
+    X = [5 -3 0; 2^40 + 1 7 -2^30]
+    C_t = Float64[
+        symmod(big(X[i, j]), m[t]) for i in 1:2, j in 1:3, t in eachindex(m)
+    ]
+    d, e = [1, -2], [0, 3, -4]
+    # C = D^-1 X E^-1, exactly for integers that fit T.
+    D = [T(Float64(X[i, j])) * T(2.0^(-d[i] - e[j])) for i in 1:2, j in 1:3]
+    C = fill(T(NaN), 2, 3)
+    @test reconstruct!(C, C_t, d, e, true, false, moduli) === C
+    @test C == D && all(MultiFloats.isnormalized, C)
+    C = T[1 2 3; 4 5 6]
+    reconstruct!(C, C_t, d, e, 2, -1, moduli)
+    @test C == 2 .* D .- T[1 2 3; 4 5 6]
+end
