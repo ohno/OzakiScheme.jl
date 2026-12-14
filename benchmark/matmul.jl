@@ -37,7 +37,9 @@ name(::Type{MultiFloat{F, N}}) where {F, N} = "$(F)x$N"
 ################################################################ MEASUREMENT
 
 # The median time in milliseconds of up to 100 runs within 3 seconds. Every
-# measured call has run before, so BenchmarkTools need not warm up.
+# measured call has run before on 8 x 8 matrices of the same element type,
+# so it is compiled, and BenchmarkTools need not warm up: a product that
+# takes minutes runs once.
 function ms(benchmark)
     trial = BenchmarkTools.run(
         benchmark; evals = 1, samples = 100, seconds = 3, warmup = false,
@@ -52,30 +54,39 @@ function sampled_err(rng, Chat, A, B)
     return err([Chat[i, j] for (i, j) in ij], first.(C), last.(C))
 end
 
-# The time of each step of Algorithm 1 of [2].
+# The time of each step of Algorithm 1 of [2]. Each step takes the result
+# that the timed run of the step before it left in `out`.
 function steps(A::Matrix{T}, B::Matrix{T}) where {T}
-    moduli = OzakiScheme.Moduli(T)
-    A_t, B_t, d, e = OzakiScheme.decompose('N', 'N', A, B, moduli)
-    C_t = OzakiScheme.gemm('N', 'N', A_t, B_t, moduli)
-    C = similar(A)
-    decompose = @benchmarkable OzakiScheme.decompose(
-        'N', 'N', $A, $B, $moduli,
+    moduli, out, C = OzakiScheme.Moduli(T), Ref{Any}(), similar(A)
+    decompose = ms(
+        @benchmarkable $out[] =
+            OzakiScheme.decompose('N', 'N', $A, $B, $moduli)
     )
-    gemm = @benchmarkable OzakiScheme.gemm('N', 'N', $A_t, $B_t, $moduli)
-    reconstruct = @benchmarkable OzakiScheme.reconstruct!(
-        $C, $C_t, $d, $e, true, false, $moduli,
+    A_t, B_t, d, e = out[]
+    gemm = ms(
+        @benchmarkable $out[] =
+            OzakiScheme.gemm('N', 'N', $A_t, $B_t, $moduli)
+    )
+    C_t = out[]
+    reconstruct = ms(
+        @benchmarkable OzakiScheme.reconstruct!(
+            $C, $C_t, $d, $e, true, false, $moduli,
+        )
     )
     return [
-        "decompose" => ms(decompose), "gemm" => ms(gemm),
-        "reconstruct" => ms(reconstruct),
+        "decompose" => decompose, "gemm" => gemm,
+        "reconstruct" => reconstruct,
     ]
 end
 
+# The time of the product, and err of the product that the last timed run
+# left in C.
 function measure(::Type{T}, N) where {T}
     rng = StableRNG(N)
     A, B = phi_matrix(rng, T, N, N, 1.0), phi_matrix(rng, T, N, N, 1.0)
-    results = ["err" => sampled_err(rng, A * B, A, B)]
-    push!(results, "time" => ms(@benchmarkable $A * $B))
+    C = Ref{Matrix{T}}()
+    results = ["time" => ms(@benchmarkable $C[] = $A * $B)]
+    push!(results, "err" => sampled_err(rng, C[], A, B))
     kind == "standard" || append!(results, steps(A, B))
     return results
 end
