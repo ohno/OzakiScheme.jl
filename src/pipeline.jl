@@ -1,12 +1,13 @@
 using MultiFloats: MultiFloat
 
 # SPEC.md, Modes: the number of moduli of :fast, the smallest that meets
-# its row on every accuracy test matrix (test/src/pipeline.jl).
-nmoduli(::Type{MultiFloat{Float32, 2}}) = 7
-nmoduli(::Type{MultiFloat{Float32, 3}}) = 9
-nmoduli(::Type{MultiFloat{Float32, 4}}) = 11
-nmoduli(::Type{MultiFloat{Float64, 2}}) = 12
-nmoduli(::Type{MultiFloat{Float64, 3}}) = 17
+# its row on every accuracy test matrix, of sizes up to 2048
+# (test/src/pipeline.jl).
+nmoduli(::Type{MultiFloat{Float32, 2}}) = 8
+nmoduli(::Type{MultiFloat{Float32, 3}}) = 10
+nmoduli(::Type{MultiFloat{Float32, 4}}) = 12
+nmoduli(::Type{MultiFloat{Float64, 2}}) = 13
+nmoduli(::Type{MultiFloat{Float64, 3}}) = 18
 nmoduli(::Type{MultiFloat{Float64, 4}}) = 22
 
 Moduli(::Type{T}) where {T} = MODULI[nmoduli(T)]

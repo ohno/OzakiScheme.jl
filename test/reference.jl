@@ -42,8 +42,11 @@ end
 # the exact value and T the output element type.
 function err(Chat::AbstractArray{T}, C, G) where {T}
     return setprecision(BigFloat, 4096) do
-        e = abs.(big.(Chat) .- C) ./ (big(eps(T)) .* G)
-        return Float64(maximum(x -> isnan(x) ? zero(x) : x, e))
+        d = abs.(big.(Chat) .- C)
+        # 0 / 0 = 0 where (|A||B|)ij = 0 and the element is exact; a NaN in
+        # Chat stays a NaN.
+        e = @. ifelse(iszero(G) & iszero(d), zero(d), d / (big(eps(T)) * G))
+        return Float64(maximum(e))
     end
 end
 

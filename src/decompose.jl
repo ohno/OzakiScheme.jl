@@ -11,8 +11,10 @@ along(dims, i, j) = dims == 1 ? i : j
 # Line 1 of Algorithm 1: shifts d with ||2^d[i] A[i, :]||_2 <= 2^k for the
 # rows (dims = 1) or the columns (dims = 2) of A, measured on the leading
 # limbs. By the Cauchy-Schwarz inequality (section 4.1 of [2]) this gives
-# |A'||B'| <= 2^(kA + kB), up to the lower limbs and the rounding of the
-# sums, which the spare bit of k covers.
+# |A'||B'| <= 2^(kA + kB) up to a factor below 1 + 2^-11 for q < 2^40 and
+# k >= 76: the lower limbs add 2^-24 of a norm, the rounding of the sums
+# q 2^-53, and the truncation 4 sqrt(q) 2^-k. With 3 * 2^(kA + kB) <= M,
+# |X| < M / 2 as line 10 needs.
 function shift(A::AbstractMatrix, k::Int, dims::Int)
     a = zeros(size(A, dims))            # max |a_ij| of each row
     for j in axes(A, 2), i in axes(A, 1)
@@ -33,9 +35,9 @@ function shift(A::AbstractMatrix, k::Int, dims::Int)
 end
 
 # Lines 2 and 3: the digits of a' = trunc(2^g a), truncated limb by limb.
-# Limbs do not overlap, so |a' - 2^g a| < 2, which the spare bit of k
-# covers, and |a'| < 2^(k + 1) <= radix^length(a_prime). The 53 bits of a
-# limb lie in the digit of its leading bit and the three below.
+# The limbs of a normalized number do not overlap, so |a' - 2^g a| < 2,
+# and |a'| < 2^(k + 1) <= radix^length(a_prime). The 53 bits of a limb lie
+# in the digit of its leading bit and the three below.
 function truncate!(a_prime, a::NTuple, g)
     fill!(a_prime, 0.0)
     for limb in a

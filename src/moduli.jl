@@ -44,9 +44,9 @@ end
 function Moduli(s::Int)
     m = big.(primes[1:s])
     M = prod(m)                                                       # (8)
-    # (14) with one bit to spare, 2^(kA + kB) <= M / 4, and without the q
-    # of (17): shift bounds |A'||B'| by the Cauchy-Schwarz inequality.
-    k = (ndigits(M, base = 2) - 3) ÷ 2
+    # (14) with room to spare, 3 * 2^(kA + kB) <= M, and without the q of
+    # (17): shift bounds |A'||B'| by the Cauchy-Schwarz inequality.
+    k = (ndigits(M ÷ 3, base = 2) - 1) ÷ 2
     n = cld(k + 1, w)                       # digits of A': |a'| < 2^(k + 1)
     l = 2 * cld(ndigits(M, base = 2), 2w)   # digits of M, an even number
     y = [symmod(invmod(M ÷ m_t, m_t), m_t) for m_t in m]

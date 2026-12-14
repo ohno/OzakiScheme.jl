@@ -33,10 +33,10 @@ end
     for (l, a) in enumerate(eachslice(A; dims))
         iszero(a) && (@test d[l] == 0; continue)
         # 2^(k - 1) <= ||2^d a||_2 <= 2^k for the leading limbs. The lower
-        # limbs change the norm by at most 2^-23 of it, and the rounding of
-        # the sum of 30 squares by 2^-47.
+        # limbs change the square of the norm by at most 2^-23 of it, and
+        # the rounding of the sum of 30 squares by 2^-47.
         n = sum(x -> shifted(x, d[l])^2, a)
-        @test big(2)^(2k - 2) * (1 - 2.0^-20) <= n <= big(2)^2k * (1 + 2.0^-20)
+        @test big(2)^(2k - 2) * (1 - 2.0^-22) <= n <= big(2)^2k * (1 + 2.0^-22)
     end
     @test shift(zeros(T, 0, 3), k, dims) == zeros(Int, dims == 1 ? 0 : 3)
 end

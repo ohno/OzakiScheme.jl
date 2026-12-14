@@ -45,8 +45,8 @@ end
             for c in axes(rho, 1), t in 1:s
     )
     @test all(abs.(rho) .<= (m' .- 1) ./ 2)
-    # (14) with one bit to spare: k is the largest with 2^(2k) <= M / 4.
-    @test big(2)^(2k) <= M ÷ 4 < big(2)^(2k + 2)
+    # (14) with room to spare: k is the largest with 3 * 2^(2k) <= M.
+    @test 3 * big(2)^(2k) <= M < 3 * big(2)^(2k + 2)
     # Bit budget of decompose: the digits hold |a'| < 2^(k + 1), and the
     # sum of residue() for 4 limbs stays below 2^51.
     @test w * size(rho, 1) >= k + 1
@@ -67,6 +67,16 @@ end
         @test mod(big(a) - big(r), m) == 0
         # Canonical below 2^51, at most 2 off up to the limit.
         @test abs(r) <= (m - 1) ÷ 2 + (bound > 2.0^51 ? 2 : 0)
+    end
+    # Next to the ties of round, for every modulus: a = n m + (m ± 1) / 2 +
+    # delta, with n at the two limits of the comment in src/moduli.jl.
+    for m in primes, limit in (2^51 - 1, 2^53 - 2m), n in (0, limit ÷ m - 1)
+        for half in ((m - 1) ÷ 2, (m + 1) ÷ 2), delta in -3:3, sign in (1, -1)
+            a = sign * (n * m + half + delta)
+            r = symmod(Float64(a), Float64(m), 1 / m)
+            @test mod(a - Int(r), m) == 0
+            @test abs(r) <= (m - 1) ÷ 2 + (abs(a) < 2^51 ? 0 : 2)
+        end
     end
     @test [symmod(a, 7) for a in -7:7] ==
         [0, 1, 2, 3, -3, -2, -1, 0, 1, 2, 3, -3, -2, -1, 0]

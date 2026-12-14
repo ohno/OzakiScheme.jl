@@ -58,3 +58,17 @@ function accuracy_matrices(::Type{T}, n = 64) where {T}
     end
     return cases
 end
+
+# The phi-series at sizes that are replaced by default: name => (A, B).
+# phi = 4 decides the number of moduli, and its hardest elements vary much
+# from one matrix to the next, so it is drawn six times and at larger n.
+function large_matrices(::Type{T}) where {T}
+    draws = [(256, phi, 1) for phi in (0.5, 1.0, 2.0, 3.0)]
+    append!(draws, [(256, 4.0, seed) for seed in 1:6])
+    append!(draws, [(1024, 4.0, 1), (2048, 4.0, 1)])
+    return map(draws) do (n, phi, seed)
+        rng = StableRNG(1000 * n + round(Int, 100 * phi) + seed)
+        A, B = phi_matrix(rng, T, n, n, phi), phi_matrix(rng, T, n, n, phi)
+        return "phi = $phi, n = $n, draw $seed" => (A, B)
+    end
+end

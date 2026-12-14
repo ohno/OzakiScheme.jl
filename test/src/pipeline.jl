@@ -3,8 +3,8 @@ using Test
 
 using LinearAlgebra: I, issymmetric
 using MultiFloats: MultiFloats, MultiFloat
-using OzakiScheme: MODULI, Moduli, crt!, decompose, gemm, gemm_exact, limbs
-using OzakiScheme: nmoduli, ozaki!, symmod
+using OzakiScheme: MODULI, Moduli, crt!, decompose, gemm, gemm_exact, head
+using OzakiScheme: limbs, nmoduli, ozaki!, symmod
 using StableRNGs: StableRNG
 
 include(joinpath(@__DIR__, "..", "matrices.jl"))
@@ -14,6 +14,26 @@ include(joinpath(@__DIR__, "..", "fresh.jl"))
 ozaki(A, B, moduli = Moduli(eltype(A))) = ozaki!(
     similar(A, size(A, 1), size(B, 2)), 'N', 'N', A, B, true, false, moduli,
 )
+
+# The 256 elements with the smallest (|A||B|)ij relative to
+# ||A[i, :]||_2 ||B[:, j]||_2: there the truncation of lines 2 and 3 of
+# Algorithm 1 weighs most in err.
+function hardest(A, B, count = 256)
+    a, b = abs.(head.(A)), abs.(head.(B))
+    R = (a * b) ./ sqrt.(sum(abs2, a; dims = 2) .* sum(abs2, b; dims = 1))
+    return Tuple.(CartesianIndices(R)[partialsortperm(vec(R), 1:count)])
+end
+
+# The exact C and |A||B|, and the standard product: of every element, or
+# of the elements ij, each the product of a row and a column.
+references(A, B, ::Colon) = (exact(A, B)..., standard(A, B))
+function references(A, B, ij)
+    C = [exact(A[i, :], B[:, j]) for (i, j) in ij]
+    S = [only(standard(A[i:i, :], B[:, j:j])) for (i, j) in ij]
+    return first.(C), last.(C), S
+end
+elements(Chat, ::Colon) = Chat
+elements(Chat, ij) = [Chat[i, j] for (i, j) in ij]
 
 # SPEC.md, Tests, Exactness: Algorithm 1 against exact arithmetic, step by
 # step.
@@ -40,30 +60,56 @@ ozaki(A, B, moduli = Moduli(eltype(A))) = ozaki!(
     @test all(
         integer(crt!(Z, C_t[i, j, :], moduli)) == X[i, j] for i in 1:6, j in 1:5
     )
-    # (14) with the spare bit: |X| <= M / 4.
-    @test maximum(abs, X) <= prod(m) ÷ 4
+    # (14): 3 |X| <= M, up to the factor of the comment on shift.
+    @test 3 * maximum(abs, X) <= prod(m) + prod(m) >> 11
+end
+
+# Line 10 needs |X| < M / 2. |X| is largest where the Cauchy-Schwarz
+# inequality is an equality, for equal elements, and where the norm is just
+# below a power of 2 or its lower limbs lie above the leading ones.
+@testset "bound of X, $T" for T in TYPES
+    F = typeof(first(limbs(zero(T))))
+    moduli = Moduli(T)
+    M = prod(BigInt.(moduli.m))
+    Z = zeros(length(moduli.mu))
+    values = T[1, 1.5, prevfloat(F(2)), T(prevfloat(F(2))) + T(eps(F)) / 4]
+    for q in (1, 4, 5, 255, 256, 257), x in values, sign in (1, -1)
+        A, B = fill(x, 1, q), fill(sign * x, q, 1)
+        A_t, B_t, d, e = decompose('N', 'N', A, B, moduli)
+        X = q * truncated(limbs(x), d[1]) * truncated(limbs(sign * x), e[1])
+        @test big(2)^(2 * moduli.k - 3) < abs(X) && 3 * abs(X) <= M + M >> 11
+        C_t = gemm('N', 'N', A_t, B_t, moduli)
+        @test integer(crt!(Z, C_t[1, 1, :], moduli)) == X
+    end
 end
 
 @testset "moduli of :fast" begin
-    @test nmoduli.(TYPES) == [7, 9, 11, 12, 17, 22]
+    @test nmoduli.(TYPES) == [8, 10, 12, 13, 18, 22]
     @test all(Moduli(T) === MODULI[nmoduli(T)] for T in TYPES)
 end
 
 # SPEC.md, Modes, :fast: err <= max(1, err of the standard product) on
-# every accuracy test matrix, with the fewest GEMMs.
+# every accuracy test matrix, with the fewest GEMMs. The larger matrices
+# are compared on their hardest elements: the exact product of all
+# elements would take minutes.
 @testset "accuracy, $T" for T in TYPES
     s = nmoduli(T)
+    cases = Any[(name, A, B, :) for (name, (A, B)) in accuracy_matrices(T)]
+    for (name, (A, B)) in large_matrices(T)
+        push!(cases, (name, A, B, hardest(A, B)))
+    end
     fewer = Bool[]
-    for (name, (A, B)) in accuracy_matrices(T)
-        C, G = exact(A, B)
-        bound = max(1, err(standard(A, B), C, G))
+    for (name, A, B, ij) in cases
+        C, G, S = references(A, B, ij)
+        bound = max(1, err(S, C, G))
         Chat = ozaki(A, B)
         @testset "$name" begin
-            @test err(Chat, C, G) <= bound
+            @test err(elements(Chat, ij), C, G) <= bound
             # SPEC.md, Tests, Normalization.
             @test all(MultiFloats.isnormalized, Chat)
         end
-        push!(fewer, err(ozaki(A, B, MODULI[s - 1]), C, G) <= bound)
+        Chat = ozaki(A, B, MODULI[s - 1])
+        push!(fewer, err(elements(Chat, ij), C, G) <= bound)
     end
     # One modulus fewer, one GEMM fewer, does not meet the row.
     @test !all(fewer)
@@ -81,6 +127,7 @@ end
     @test err(Chat, E, G) <= bound
     @test issymmetric(Chat) && all(MultiFloats.isnormalized, Chat)
     # The cancellation is complete: X is orthogonal to the last place.
+    # Measured (Julia 1.13.4): at most 0.041 eps(T).
     @test maximum(abs, E) < 2 * big(eps(T))
 end
 
@@ -137,6 +184,52 @@ end
     # Products that fit T are exact.
     A, B = rand(rng, -1000:1000, 4, 6), rand(rng, -1000:1000, 6, 5)
     @test ozaki(T.(A), T.(B)) == A * B
+    # An empty inner dimension: C beta.
+    C = phi_matrix(rng, T, 2, 3, 1.0)
+    @test ozaki!(copy(C), 'N', 'N', zeros(T, 2, 0), zeros(T, 0, 3), 2, -3) ==
+        -3 .* C
+end
+
+# The ends of the exponent range.
+@testset "exponent range, $T" for T in TYPES
+    F = typeof(first(limbs(zero(T))))
+    top = exponent(floatmax(F)) + 1
+    power(g) = T(F(2)^g)
+    rng = StableRNG(8)
+    A, B = phi_matrix(rng, T, 3, 5, 1.0), phi_matrix(rng, T, 5, 4, 1.0)
+    # The smallest exponent that leaves every limb a normal number, with 16
+    # bits for the range of the elements.
+    low = 2 - top + precision(T) + 16
+    # Small rows times large columns, and small times small: for Float64
+    # the shifts of decompose and of reconstruct pass 1023.
+    for (g, h) in ((low, -low), (low ÷ 2, low ÷ 2))
+        A_g, B_h = A .* power(g), B .* power(h)
+        C, G = exact(A_g, B_h)
+        Chat = ozaki(A_g, B_h)
+        @test err(Chat, C, G) <= max(1, err(standard(A_g, B_h), C, G))
+        @test all(MultiFloats.isnormalized, Chat)
+    end
+    # Subnormal results, 2^-6 of floatmin: within one unit of the smallest
+    # subnormal number.
+    A_g, B_h = A .* power(low), B .* power(-4 - top - low)
+    C, _ = exact(A_g, B_h)
+    Chat = ozaki(A_g, B_h)
+    @test all(x -> 0 < abs(x) < floatmin(F), Chat)
+    @test maximum(abs, big.(Chat) .- C) <= nextfloat(zero(F))
+    @test all(MultiFloats.isnormalized, Chat)
+    # Finite products in the top binade stay finite, although the leading
+    # term of X alone would overflow.
+    large = [3 * power(top ÷ 2 - 2), power(top ÷ 2) - power(top ÷ 2 - 23)]
+    push!(large, T(sqrt(F(3.8))) * power(top ÷ 2 - 1))
+    for x in large, sign in (1, -1)
+        C, G = exact(fill(x, 1, 1), fill(sign * x, 1, 1))
+        Chat = ozaki(fill(x, 1, 1), fill(sign * x, 1, 1))
+        @test all(isfinite, Chat) && exponent(only(Chat)) == top - 1
+        @test err(Chat, C, G) <= 1
+    end
+    # Beyond it the result is infinite.
+    Chat = ozaki(fill(power(top ÷ 2), 1, 1), fill(-power(top ÷ 2), 1, 1))
+    @test all(==(F(-Inf)), limbs(only(Chat)))
 end
 
 # SPEC.md, Tests, Edge cases: the inner dimension crosses block boundaries
