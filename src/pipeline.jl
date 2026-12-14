@@ -8,7 +8,7 @@ nmoduli(::Type{MultiFloat{Float32, 3}}) = 10
 nmoduli(::Type{MultiFloat{Float32, 4}}) = 12
 nmoduli(::Type{MultiFloat{Float64, 2}}) = 13
 nmoduli(::Type{MultiFloat{Float64, 3}}) = 18
-nmoduli(::Type{MultiFloat{Float64, 4}}) = 22
+nmoduli(::Type{MultiFloat{Float64, 4}}) = 23
 
 Moduli(::Type{T}) where {T} = MODULI[nmoduli(T)]
 

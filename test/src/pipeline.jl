@@ -4,7 +4,7 @@ using Test
 using LinearAlgebra: I, issymmetric
 using MultiFloats: MultiFloats, MultiFloat
 using OzakiScheme: MODULI, Moduli, crt!, decompose, gemm, gemm_exact, head
-using OzakiScheme: limbs, nmoduli, ozaki!, symmod
+using OzakiScheme: limbs, nmoduli, ozaki!, shift, symmod
 using StableRNGs: StableRNG
 
 include(joinpath(@__DIR__, "..", "matrices.jl"))
@@ -22,6 +22,20 @@ function hardest(A, B, count = 256)
     a, b = abs.(head.(A)), abs.(head.(B))
     R = (a * b) ./ sqrt.(sum(abs2, a; dims = 2) .* sum(abs2, b; dims = 1))
     return Tuple.(CartesianIndices(R)[partialsortperm(vec(R), 1:count)])
+end
+
+# An upper bound of the part of err that the truncation of lines 2 and 3
+# of Algorithm 1 causes, for every element. With |a' - 2^d a| < 2 and
+# |b' - 2^e b| < 2 (truncate!),
+#     |2^(-d_i - e_j) X_ij - C_ij| < 2 (2^-d_i sum_k |b_kj|
+#         + 2^-e_j sum_k |a_ik|) + 4 q 2^(-d_i - e_j).
+# The leading limbs give the sums and |A||B| to a factor of 1 + 2^-20.
+function truncation(A, B, k)
+    d, e = exp2.(-shift(A, k, 1)), exp2.(-shift(B, k, 2))'
+    a, b = abs.(head.(A)), abs.(head.(B))
+    bound = 2 .* (d .* sum(b; dims = 1) .+ sum(a; dims = 2) .* e) .+
+        4 .* size(A, 2) .* d .* e
+    return maximum(bound ./ (head(eps(eltype(A))) .* (a * b)))
 end
 
 # The exact C and |A||B|, and the standard product: of every element, or
@@ -84,14 +98,17 @@ end
 end
 
 @testset "moduli of :fast" begin
-    @test nmoduli.(TYPES) == [8, 10, 12, 13, 18, 22]
+    @test nmoduli.(TYPES) == [8, 10, 12, 13, 18, 23]
     @test all(Moduli(T) === MODULI[nmoduli(T)] for T in TYPES)
 end
 
 # SPEC.md, Modes, :fast: err <= max(1, err of the standard product) on
-# every accuracy test matrix, with the fewest GEMMs. The larger matrices
-# are compared on their hardest elements: the exact product of all
-# elements would take minutes.
+# every accuracy test matrix, with the fewest GEMMs. The exact product of
+# all elements of the larger matrices would take minutes: they are
+# compared on their hardest elements, and the other elements are bounded.
+# err is at most the truncation of lines 2 and 3 plus the rounding of
+# line 11, which is below 2^-N (the testset multifloat of
+# test/src/reconstruct.jl): with truncation <= 1/2, err < 1 everywhere.
 @testset "accuracy, $T" for T in TYPES
     s = nmoduli(T)
     cases = Any[(name, A, B, :) for (name, (A, B)) in accuracy_matrices(T)]
@@ -99,6 +116,7 @@ end
         push!(cases, (name, A, B, hardest(A, B)))
     end
     fewer = Bool[]
+    worst = 0.0
     for (name, A, B, ij) in cases
         C, G, S = references(A, B, ij)
         bound = max(1, err(S, C, G))
@@ -108,11 +126,15 @@ end
             # SPEC.md, Tests, Normalization.
             @test all(MultiFloats.isnormalized, Chat)
         end
+        ij isa Colon || (worst = max(worst, truncation(A, B, Moduli(T).k)))
         Chat = ozaki(A, B, MODULI[s - 1])
         push!(fewer, err(elements(Chat, ij), C, G) <= bound)
     end
     # One modulus fewer, one GEMM fewer, does not meet the row.
     @test !all(fewer)
+    # Every element of the larger matrices. Measured (Julia 1.13.4): at
+    # most 0.27, for Float64x2.
+    @test worst <= 1 / 2
 end
 
 # SPEC.md, Tests, Accuracy: cancellation of the form X'X - I.

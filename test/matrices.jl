@@ -62,10 +62,12 @@ end
 # The phi-series at sizes that are replaced by default: name => (A, B).
 # phi = 4 decides the number of moduli, and its hardest elements vary much
 # from one matrix to the next, so it is drawn six times and at larger n.
+# Draws 673 at n = 256 and 1107 at n = 352 are the hardest of the first
+# 1500: there Float64x4 needs its 23rd modulus.
 function large_matrices(::Type{T}) where {T}
     draws = [(256, phi, 1) for phi in (0.5, 1.0, 2.0, 3.0)]
-    append!(draws, [(256, 4.0, seed) for seed in 1:6])
-    append!(draws, [(1024, 4.0, 1), (2048, 4.0, 1)])
+    append!(draws, [(256, 4.0, seed) for seed in (1:6..., 673)])
+    append!(draws, [(352, 4.0, 1107), (1024, 4.0, 1), (2048, 4.0, 1)])
     return map(draws) do (n, phi, seed)
         rng = StableRNG(1000 * n + round(Int, 100 * phi) + seed)
         A, B = phi_matrix(rng, T, n, n, phi), phi_matrix(rng, T, n, n, phi)
