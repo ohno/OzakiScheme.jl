@@ -97,7 +97,8 @@ blas_threads() = kind == "accelerate" ? AppleAccelerate.get_num_threads() :
     BLAS.get_num_threads()
 
 function environment()
-    libraries = (basename(l.libname) for l in BLAS.get_config().loaded_libs)
+    loaded_libs = BLAS.get_config().loaded_libs
+    libraries = unique(basename(l.libname) for l in loaded_libs)
     packages = Module[MultiFloats, BenchmarkTools, StableRNGs]
     kind == "standard" || push!(packages, OzakiScheme)
     kind == "accelerate" && push!(packages, AppleAccelerate)
@@ -113,6 +114,9 @@ function measure()
     println(join(("environment", environment()), '\t'))
     kind == "standard" || OzakiScheme.gemm_is_exact() ||
         error("GEMM is not exact")
+    # Products of every size are replaced, also when this kind is run by
+    # hand, without the settings of `lines`.
+    kind == "standard" || (OzakiScheme.MIN_SIZE[] = 1)
     for T in TYPES
         measure(T, 8)
         for N in sizes, (key, value) in measure(T, N)
