@@ -3,9 +3,10 @@ using Runic
 using Test
 
 # Fail the test suite when Julia sources are not formatted with Runic.
-# Fix with:  julia --project=test --startup-file=no -m Runic --inplace src test
+# Fix with the Runic command of AGENTS.md, Commands.
 @testset "Runic.jl" begin
     root = pkgdir(OzakiScheme)
     options = Sys.which("git") === nothing ? ["--check"] : ["--check", "--diff"]
-    @test Runic.main([options..., joinpath(root, "src"), joinpath(root, "test")]) == 0
+    directories = joinpath.(root, ["src", "test", "benchmark"])
+    @test Runic.main([options..., directories...]) == 0
 end
