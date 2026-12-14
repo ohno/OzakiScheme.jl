@@ -64,19 +64,30 @@ function residue(a_prime, rho, m, minv)
     return symmod(a, m, minv)
 end
 
+# The columns of A, one part for each thread.
+parts(A) = Iterators.partition(
+    axes(A, 2), max(cld(size(A, 2), Threads.nthreads()), 1),
+)
+
 # Lines 1-5 for A' = trunc(DA) (dims = 1) or B' = trunc(BE) (dims = 2):
-# the residues, one matrix per modulus, and the shifts.
+# the residues, one matrix per modulus, and the shifts. The digits of a
+# column are kept in a_prime: the residues of one modulus are then written
+# in the order of memory, where the next modulus is a whole matrix away.
 function residues(A::AbstractMatrix{<:MultiFloat}, moduli::Moduli, dims::Int)
     (; m, minv, rho) = moduli
     d = shift(A, moduli.k, dims)
     A_t = Array{Float64}(undef, size(A)..., length(m))
-    Threads.@threads for j in axes(A, 2)
-        a_prime = Vector{Float64}(undef, size(rho, 1))
-        @inbounds for i in axes(A, 1)
-            truncate!(a_prime, limbs(A[i, j]), d[along(dims, i, j)])
-            for t in eachindex(m)
-                A_t[i, j, t] =
-                    residue(a_prime, view(rho, :, t), m[t], minv[t])
+    Threads.@threads for columns in collect(parts(A))
+        a_prime = Matrix{Float64}(undef, size(rho, 1), size(A, 1))
+        @inbounds for j in columns
+            for i in axes(A, 1)
+                g = d[along(dims, i, j)]
+                truncate!(view(a_prime, :, i), limbs(A[i, j]), g)
+            end
+            for t in eachindex(m), i in axes(A, 1)
+                A_t[i, j, t] = residue(
+                    view(a_prime, :, i), view(rho, :, t), m[t], minv[t],
+                )
             end
         end
     end
