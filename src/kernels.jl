@@ -12,6 +12,7 @@ function gemm(tA, tB, A_t, B_t, moduli::Moduli, b = blocklength)
     dA, dB = tA == 'N' ? 2 : 1, tB == 'N' ? 1 : 2
     p, q, r = size(A_t, 3 - dA), size(A_t, dA), size(B_t, 3 - dB)
     C_t = Array{Float64}(undef, p, r, length(m))
+    iszero(q) && fill!(C_t, 0.0)        # the empty sum
     for t in eachindex(m), k in 1:b:q
         K = k:min(k + b - 1, q)
         C = view(C_t, :, :, t)

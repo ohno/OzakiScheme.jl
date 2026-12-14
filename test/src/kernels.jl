@@ -34,6 +34,20 @@ end
     C_t = gemm('N', 'N', A_t, B_t, moduli)
     @test maximum(abs, C_t) == blocklength * h^2 > 2.0^52
     @test exact_products(C_t, A_t, B_t)
+    # Two blocks at the limit: the reduced sum of the first block, at most
+    # h + 2, and blocklength products of h^2 more.
+    A_t = fill(Float64(h), 2, 2 * blocklength, 3)
+    B_t = fill(Float64(h), 2 * blocklength, 2, 3)
+    C_t = gemm('N', 'N', A_t, B_t, moduli)
+    X = 2 * blocklength * big(h)^2
+    @test all(
+        all(iszero, mod.(big.(C_t[:, :, t]) .- X, big(moduli.m[t])))
+            for t in 1:3
+    )
+    @test 2.0^52 < maximum(abs, C_t) <= blocklength * h^2 + h + 2 < 2^53
+    # An empty inner dimension: the empty sum.
+    @test gemm('N', 'N', zeros(3, 0, 3), zeros(0, 4, 3), moduli) ==
+        zeros(3, 4, 3)
     # Random residues of full size.
     A_t = random_residues(rng, moduli, 5, blocklength)
     B_t = random_residues(rng, moduli, blocklength, 6)
