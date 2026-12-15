@@ -1,5 +1,6 @@
-# The tests of other packages, included unchanged from the installed
-# packages, each file in a new module that provides what it expects.
+# The tests of other packages and of the standard library, included from
+# the installed files, each file in a new module that provides what it
+# expects.
 
 using StableRNGs: StableRNG
 

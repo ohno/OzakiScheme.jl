@@ -18,6 +18,14 @@ using StableRNGs: StableRNG
 unnormalized(::Type{MultiFloat{F, N}}) where {F, N} =
     MultiFloat{F, N}(ntuple(l -> F(l == 2) / 2, N))
 
+# Whether the products of square matrices of T of sizes 1 to 4 are
+# replaced, as in the tests of other libraries, which run with
+# min_size = 1 and pass with the standard product as well.
+reached(T) = all(1:4) do n
+    x = ones(T, n, n)
+    return replaces(similar(x), 'N', 'N', x, x, true, false)
+end
+
 # The products of SPEC.md, Scope, on matrices of sizes 12 to 14.
 small(T) = scope(scope_matrices(T, 12, 14, 13))
 
@@ -251,6 +259,33 @@ end
     @test maximum(abs, on - off) <= 4 * eps(T) * maximum(abs, off)
 end
 
+# SPEC.md, Tests, Replacement: test/addmul.jl of LinearAlgebra, the tests
+# of the 5-argument mul! of the running Julia, with the Ozaki scheme at
+# every size. Unchanged but for its lists of types: C, A, and B are
+# Matrix{T}, and its random numbers come from the StableRNG of the module
+# around it, not from Random. Every pair of transposes and adjoints, alpha
+# and beta of the types Bool and T, NaN in C with beta = 0. Its reference
+# is `*`, replaced as well, and its tolerance sqrt(eps(T)): it tests that
+# the replaced products agree with each other, not their accuracy.
+@testset "test/addmul.jl of LinearAlgebra, $T" for T in TYPES
+    function edit(file)
+        body = file.args[3].args
+        random = only(findall(==(:(using Random)), body))
+        body[random] = :(import ..rand, ..randn)
+        # The file lists its types above the line that samples them.
+        at = only(findall(==(:(n_samples = 1.5)), body))
+        insert!(body, at, :(mattypes = [Matrix]))
+        insert!(body, at, :(celtypes = alleltypes = [$T]))
+        return file
+    end
+    file = temporarily(MIN_SIZE => 1) do
+        @test reached(T)
+        return include_test(upstream(1), LinearAlgebra, "addmul.jl", edit)
+    end
+    testdata = invokelatest(getglobal, file, :testdata)
+    @test testdata == [(Matrix{T}, Matrix{T}, Matrix{T})]
+end
+
 # SPEC.md, Tests, Replacement: test/linalg.jl of MultiFloats.jl, unchanged
 # and with its thresholds, with the Ozaki scheme at every size. For N >= 2
 # the residuals of LU, QR, and the inverse are the replaced products L * U,
@@ -265,9 +300,11 @@ end
     m = upstream(1)
     include_test(m, MultiFloats, "runtests.jl", noinclude)
     temporarily(MIN_SIZE => 1) do
+        @test all(reached, TYPES)
         include_test(m, MultiFloats, "linalg.jl", trials)
     end
     @test m.SHIFT == shift
+    @test TYPES ⊆ m._MF_TYPES
 end
 
 # SPEC.md, Behavior: the messages.
