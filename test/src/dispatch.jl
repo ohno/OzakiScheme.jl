@@ -97,8 +97,15 @@ end
                 @test all(MultiFloats.isnormalized, Chat)
             end
         end
-        (; A, B, X, C) = scope_matrices(T, 12, 14, 13)
+        (; A, B, X, C, W) = scope_matrices(T, 12, 14, 13)
         @test issymmetric(A' * A) && issymmetric(A * transpose(A))
+        # A product of strided views, with strides of either sign, is that
+        # of their copies, as in the testset "matrix x matrix with negative
+        # stride" of LinearAlgebra.
+        for i in (1:2:28, 28:-2:1), j in (1:14, 28:-1:15)
+            U, V = view(W, j, i), view(W, i, j)
+            @test isequal(bits(U * V), bits(Matrix(U) * Matrix(V)))
+        end
         # The replaced functions, called as LinearAlgebra calls them.
         arguments = ('T', 'N', X, B, 3, -2)
         for f in receivers(), flag in (flags()..., nothing)
