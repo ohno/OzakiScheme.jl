@@ -3,13 +3,13 @@ using Test
 
 using LinearAlgebra: I, issymmetric
 using MultiFloats: MultiFloats, MultiFloat
-using OzakiScheme: MODULI, Moduli, crt!, decompose, gemm, gemm_exact, head
-using OzakiScheme: limbs, nmoduli, ozaki!, shift, symmod
+using OzakiScheme: MODULI, Moduli, crt!, decompose, gemm, head, limbs
+using OzakiScheme: nmoduli, ozaki!, shift
 using StableRNGs: StableRNG
 
-include(joinpath(@__DIR__, "..", "matrices.jl"))
-include(joinpath(@__DIR__, "..", "reference.jl"))
-include(joinpath(@__DIR__, "..", "fresh.jl"))
+@isdefined(phi_matrix) || include(joinpath(@__DIR__, "..", "matrices.jl"))
+@isdefined(exact) || include(joinpath(@__DIR__, "..", "reference.jl"))
+@isdefined(temporarily) || include(joinpath(@__DIR__, "..", "fresh.jl"))
 
 ozaki(A, B, moduli = Moduli(eltype(A))) = ozaki!(
     similar(A, size(A, 1), size(B, 2)), 'N', 'N', A, B, true, false, moduli,
@@ -55,18 +55,19 @@ elements(Chat, ij) = [Chat[i, j] for (i, j) in ij]
     rng = StableRNG(1)
     moduli = Moduli(T)
     m = BigInt.(moduli.m)
+    s = length(m)
     A, B = phi_matrix(rng, T, 6, 9, 4.0), phi_matrix(rng, T, 9, 5, 4.0)
     A_t, B_t, d, e = decompose('N', 'N', A, B, moduli)
     # Lines 2-5: the residues are those of A' = trunc(DA) and B' = trunc(BE).
     A_prime = [truncated(limbs(A[i, k]), d[i]) for i in 1:6, k in 1:9]
     B_prime = [truncated(limbs(B[k, j]), e[j]) for k in 1:9, j in 1:5]
-    @test all(A_t[:, :, t] == symmod.(A_prime, m[t]) for t in eachindex(m))
-    @test all(B_t[:, :, t] == symmod.(B_prime, m[t]) for t in eachindex(m))
+    @test all(A_t[:, :, t] == rem.(A_prime, m[t], RoundNearest) for t in 1:s)
+    @test all(B_t[:, :, t] == rem.(B_prime, m[t], RoundNearest) for t in 1:s)
     # Line 6: the residue products.
     C_t = gemm('N', 'N', A_t, B_t, moduli)
     @test all(
-        C_t[:, :, t] == gemm_exact(A_t[:, :, t], B_t[:, :, t])
-            for t in eachindex(m)
+        C_t[:, :, t] == BigInt.(A_t[:, :, t]) * BigInt.(B_t[:, :, t])
+            for t in 1:s
     )
     # Lines 7-10: the reconstructed integers are X = A'B'.
     X = A_prime * B_prime
@@ -142,7 +143,7 @@ end
     n = 64
     X = orthogonal(StableRNG(2), T, n)
     C, G = exact(permutedims(X), X)
-    E = setprecision(() -> C - I, BigFloat, 4096)
+    E = C - I
     one = Matrix{T}(I, n, n)
     bound = max(1, err(standard!(copy(one), 'T', 'N', X, X, true, -1), E, G))
     Chat = ozaki!(copy(one), 'T', 'N', X, X, true, -1)
@@ -150,7 +151,7 @@ end
     @test issymmetric(Chat) && all(MultiFloats.isnormalized, Chat)
     # The cancellation is complete: X is orthogonal to the last place.
     # Measured (Julia 1.13.4): at most 0.041 eps(T).
-    @test maximum(abs, E) < 2 * big(eps(T))
+    @test maximum(abs, E) < 2 * Exact(eps(T))
 end
 
 # C = op(A) op(B) alpha + C beta for every pair of transposes.
@@ -162,10 +163,8 @@ end
     C, G = exact(A, B)
     worst = 0.0
     for tA in "NTC", tB in "NTC", (alpha, beta) in ((true, false), (3, -2))
-        E, S = setprecision(BigFloat, 4096) do
-            c = big.(C0)
-            return C * alpha + c * beta, G * abs(alpha) + abs.(c) * abs(beta)
-        end
+        c = Exact.(C0)
+        E, S = C * alpha + c * beta, G * abs(alpha) + abs.(c) * abs(beta)
         Chat = ozaki!(copy(C0), tA, tB, op(tA, A), op(tB, B), alpha, beta)
         worst = max(worst, err(Chat, E, S))
         @test all(MultiFloats.isnormalized, Chat)
@@ -195,10 +194,9 @@ end
         A_g, B_g = A .* power(g), B .* power(g)
         c = C0 .* power(2g + exponent(alpha))
         C, G = exact(A_g, B_g)
-        E, S = setprecision(BigFloat, 4096) do
-            return C * alpha + big.(c) * beta,
-                G * abs(alpha) + abs.(big.(c)) * abs(beta)
-        end
+        a, c_exact = Exact(alpha), Exact.(c)
+        E = C * a + c_exact * beta
+        S = G * abs(a) + abs.(c_exact) * abs(beta)
         Chat = ozaki!(copy(c), 'N', 'N', A_g, B_g, alpha, beta)
         worst = max(worst, err(Chat, E, S))
         @test all(isfinite, Chat) && all(MultiFloats.isnormalized, Chat)
@@ -292,7 +290,7 @@ end
     C, _ = exact(A_g, B_h)
     Chat = ozaki(A_g, B_h)
     @test all(x -> 0 < abs(x) < floatmin(F), Chat)
-    @test maximum(abs, big.(Chat) .- C) <= nextfloat(zero(F))
+    @test maximum(abs, Exact.(Chat) .- C) <= nextfloat(zero(F))
     @test all(MultiFloats.isnormalized, Chat)
     # Finite products in the top binade stay finite, although the leading
     # term of X alone would overflow.

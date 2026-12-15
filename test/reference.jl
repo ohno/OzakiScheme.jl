@@ -1,53 +1,36 @@
 # Reference values, shared with benchmark/matmul.jl: exact products in
-# BigFloat, and the standard product even where OzakiScheme replaces it.
+# Rational{BigInt}, and the standard product even where OzakiScheme
+# replaces it.
 
-using LinearAlgebra: LinearAlgebra
+using LinearAlgebra: LinearAlgebra, dot
 using MultiFloats: MultiFloat
 
-# Exponents of the lowest and the highest bit of x.
-function lowbit(x)
-    r = Rational{BigInt}(x)
-    return isone(denominator(r)) ? trailing_zeros(numerator(r)) :
-        -trailing_zeros(denominator(r))
-end
-highbit(x) = exponent(x)
+# Every finite float, and so every MultiFloat, is a Rational{BigInt}
+# exactly; MultiFloats.jl converts a MultiFloat limb by limb.
+const Exact = Rational{BigInt}
 
-# The precision that holds every product and partial sum of a * b exactly:
-# all are multiples of 2^(low(a) + low(b)) below q * 2^(high(a) + high(b) + 2).
-function exact_precision(a, b)
-    a, b = filter(!iszero, a), filter(!iszero, b)
-    (isempty(a) || isempty(b)) && return 64
-    low = minimum(lowbit, a) + minimum(lowbit, b)
-    high = maximum(highbit, a) + maximum(highbit, b) + 2
-    return high - low + ndigits(length(a), base = 2) + 1
-end
-
-# The exact product C = A * B and G = |A| * |B| in BigFloat.
+# The exact product C = A * B and G = |A| * |B|, by the generic product of
+# LinearAlgebra on exact numbers.
 function exact(A::AbstractMatrix, B::AbstractMatrix)
-    return setprecision(BigFloat, exact_precision(A, B)) do
-        A, B = big.(A), big.(B)
-        return A * B, abs.(A) * abs.(B)
-    end
+    A, B = Exact.(A), Exact.(B)
+    return A * B, abs.(A) * abs.(B)
 end
 
 # The same for one element: a row of A and a column of B.
 function exact(a::AbstractVector, b::AbstractVector)
-    return setprecision(BigFloat, exact_precision(a, b)) do
-        a, b = big.(a), big.(b)
-        return sum(a .* b), sum(abs.(a) .* abs.(b))
-    end
+    a, b = Exact.(a), Exact.(b)
+    return dot(a, b), dot(abs.(a), abs.(b))
 end
 
 # SPEC.md, Modes: err = max |Chat - C| / (eps(T) * (|A||B|)), where C is
-# the exact value and T the output element type.
+# the exact value and T the output element type, in exact arithmetic. A NaN
+# or Inf in Chat gives NaN.
 function err(Chat::AbstractArray{T}, C, G) where {T}
-    return setprecision(BigFloat, 4096) do
-        d = abs.(big.(Chat) .- C)
-        # 0 / 0 = 0 where (|A||B|)ij = 0 and the element is exact; a NaN in
-        # Chat stays a NaN.
-        e = @. ifelse(iszero(G) & iszero(d), zero(d), d / (big(eps(T)) * G))
-        return Float64(maximum(e))
-    end
+    all(isfinite, Chat) || return NaN
+    d = abs.(Exact.(Chat) .- C)
+    # 0 / 0 = 0 where (|A||B|)ij = 0 and the element is exact.
+    e = (iszero(x) ? x : x / (Exact(eps(T)) * g) for (x, g) in zip(d, G))
+    return Float64(maximum(e))
 end
 
 # The standard product C = op(A) * op(B) * alpha + C * beta of
@@ -68,10 +51,12 @@ standard(A, B) = standard!(similar(A, size(A, 1), size(B, 2)), 'N', 'N', A, B)
 # identical.
 bits(C::AbstractArray{MultiFloat{F, N}}) where {F, N} = reinterpret(F, C)
 
-# The integer with the digits Z: sum(Z[c] * 2^(w * (c - 1))).
-integer(Z, w = 24) = sum(BigInt(Z[c]) << (w * (c - 1)) for c in eachindex(Z))
+# The integer with the digits Z in base 2^24.
+integer(Z) = evalpoly(big(2)^24, BigInt.(Z))
+
+# 2^g x in exact arithmetic.
+shifted(x, g) = Exact(x) * (big(2) // 1)^g
 
 # trunc(2^g a) in exact arithmetic, where a is the value of the limbs of
 # one number, their sum: an element of the A' of Algorithm 1 of [2].
-truncated(a::Tuple, g) =
-    trunc(BigInt, sum(Rational{BigInt}, a) * (big(2) // 1)^g)
+truncated(a::Tuple, g) = trunc(BigInt, shifted(sum(Exact, a), g))

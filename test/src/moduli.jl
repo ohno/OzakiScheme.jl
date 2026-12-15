@@ -4,7 +4,7 @@ using Test
 using OzakiScheme: MODULI, blocklength, h, primes, radix, scale, symmod, w
 using StableRNGs: StableRNG
 
-include(joinpath(@__DIR__, "..", "reference.jl"))
+@isdefined(exact) || include(joinpath(@__DIR__, "..", "reference.jl"))
 
 @testset "moduli" begin
     # The first 16 are the moduli (22) of [2].
@@ -81,9 +81,8 @@ end
             @test abs(r) <= (m - 1) ÷ 2 + (abs(a) < 2^51 ? 0 : 2)
         end
     end
-    @test [symmod(a, 7) for a in -7:7] ==
-        [0, 1, 2, 3, -3, -2, -1, 0, 1, 2, 3, -3, -2, -1, 0]
-    @test symmod(big(10)^30, big(m)) == mod(big(10)^30 + m ÷ 2, m) - m ÷ 2
+    @test symmod.(-7:7, 7) == rem.(-7:7, 7, RoundNearest)
+    @test symmod(big(10)^30, big(m)) == rem(big(10)^30, m, RoundNearest)
 end
 
 @testset "scale" begin

@@ -10,10 +10,13 @@ random_residues(rng, moduli, p, q) = Float64[
         for _ in 1:p, _ in 1:q, m in moduli.m
 ]
 
+# The exact product of integer matrices, by the generic product of
+# LinearAlgebra on BigInt.
+exactly(A, B) = BigInt.(A) * BigInt.(B)
+
 # Whether C_t is the exact product of A_t and B_t for every modulus.
 exact_products(C_t, A_t, B_t) = all(
-    C_t[:, :, t] == gemm_exact(A_t[:, :, t], B_t[:, :, t])
-        for t in axes(C_t, 3)
+    C_t[:, :, t] == exactly(A_t[:, :, t], B_t[:, :, t]) for t in axes(C_t, 3)
 )
 
 @testset "exact integer kernel" begin
@@ -66,9 +69,9 @@ end
     C_t = gemm('N', 'N', A_t, B_t, moduli, b)
     for t in eachindex(moduli.m)
         m = Int(moduli.m[t])
-        C_exact = gemm_exact(A_t[:, :, t], B_t[:, :, t])
+        C_exact = exactly(A_t[:, :, t], B_t[:, :, t])
         # Reduced between blocks: congruent, and within the budget.
-        @test all(mod.(Int128.(C_t[:, :, t]) .- C_exact, m) .== 0)
+        @test all(mod.(BigInt.(C_t[:, :, t]) .- C_exact, m) .== 0)
         @test maximum(abs, C_t[:, :, t]) <= big(b) * h^2 + h + 2
         q <= b && @test C_t[:, :, t] == C_exact
     end

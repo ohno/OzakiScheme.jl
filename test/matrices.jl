@@ -2,7 +2,7 @@
 # matrices of the tested element types, so the matrices are the same with
 # and without OzakiScheme loaded.
 
-using LinearAlgebra: I, qr
+using LinearAlgebra: qr
 using MultiFloats: MultiFloat
 using StableRNGs: StableRNG
 
@@ -27,17 +27,10 @@ function cancelling(rng, ::Type{T}, n, cond) where {T}
     return [P P], [Q; R ./ T(cond) .- Q]
 end
 
-# An orthogonal matrix to the precision of T, for X'X - I: three
-# Newton-Schulz steps in BigFloat from the Q of a Float64 QR.
-function orthogonal(rng, ::Type{T}, n) where {T}
-    return setprecision(BigFloat, 512) do
-        X = big.(Matrix(qr(randn(rng, n, n)).Q))
-        for _ in 1:3
-            X = X * (3I - X' * X) / 2
-        end
-        return T.(X)
-    end
-end
+# An orthogonal matrix to the precision of T, for X'X - I: the Q of the
+# QR decomposition of LinearAlgebra in BigFloat, 256 bits, rounded to T.
+orthogonal(rng, ::Type{T}, n) where {T} =
+    T.(Matrix(qr(big.(randn(rng, n, n))).Q))
 
 # The accuracy test matrices of SPEC.md, Tests: name => (A, B).
 function accuracy_matrices(::Type{T}, n = 64) where {T}

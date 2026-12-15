@@ -7,11 +7,11 @@ using MultiFloats: MultiFloats, MultiFloat
 using OzakiScheme: ENABLED, MIN_SIZE, QUIET, Replaced, ozaki!, replaces
 using StableRNGs: StableRNG
 
-include(joinpath(@__DIR__, "..", "matrices.jl"))
-include(joinpath(@__DIR__, "..", "reference.jl"))
-include(joinpath(@__DIR__, "..", "scope.jl"))
-include(joinpath(@__DIR__, "..", "inside.jl"))
-include(joinpath(@__DIR__, "..", "fresh.jl"))
+@isdefined(phi_matrix) || include(joinpath(@__DIR__, "..", "matrices.jl"))
+@isdefined(exact) || include(joinpath(@__DIR__, "..", "reference.jl"))
+@isdefined(scope) || include(joinpath(@__DIR__, "..", "scope.jl"))
+@isdefined(inside) || include(joinpath(@__DIR__, "..", "inside.jl"))
+@isdefined(temporarily) || include(joinpath(@__DIR__, "..", "fresh.jl"))
 
 # 1/2 with the limbs (0, 1/2, 0, ...), which MultiFloats does not produce.
 unnormalized(::Type{MultiFloat{F, N}}) where {F, N} =

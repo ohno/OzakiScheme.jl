@@ -2,14 +2,11 @@ using OzakiScheme
 using Test
 
 using MultiFloats: MultiFloats, MultiFloat
-using OzakiScheme: Moduli, head, limbs, residues, shift, symmod, truncate!
+using OzakiScheme: Moduli, head, limbs, residues, shift, truncate!
 using StableRNGs: StableRNG
 
-include(joinpath(@__DIR__, "..", "matrices.jl"))
-include(joinpath(@__DIR__, "..", "reference.jl"))
-
-# 2^g a in exact arithmetic.
-shifted(a, g) = Rational{BigInt}(a) * (big(2) // 1)^g
+@isdefined(phi_matrix) || include(joinpath(@__DIR__, "..", "matrices.jl"))
+@isdefined(exact) || include(joinpath(@__DIR__, "..", "reference.jl"))
 
 @testset "limbs, $F x $N" for F in (Float32, Float64), N in 2:4
     x = uniform(StableRNG(1), MultiFloat{F, N})
@@ -129,11 +126,13 @@ end
     @test size(A_t) == (7, 9, length(m))
     @test d == shift(A, moduli.k, dims)
     # Lines 2-5 of Algorithm 1 in exact arithmetic: A' = trunc(2^d A), and
-    # its symmetric residues (1).
+    # its symmetric residues (1), rounded to nearest.
     A_prime = [
         truncated(limbs(A[i, j]), d[dims == 1 ? i : j])
             for i in axes(A, 1), j in axes(A, 2)
     ]
-    @test all(A_t[:, :, t] == symmod.(A_prime, m[t]) for t in eachindex(m))
+    @test all(
+        A_t[:, :, t] == rem.(A_prime, m[t], RoundNearest) for t in eachindex(m)
+    )
     @test all(abs.(A_prime) .< big(2)^(moduli.k + 1))
 end

@@ -3,7 +3,7 @@ using Test
 
 using OzakiScheme: MIN_SIZE, QUIET, configure!, setting
 
-include(joinpath(@__DIR__, "..", "fresh.jl"))
+@isdefined(temporarily) || include(joinpath(@__DIR__, "..", "fresh.jl"))
 
 @testset "setting" begin
     withenv("OZAKISCHEME_MIN_SIZE" => "17", "OZAKISCHEME_QUIET" => "true") do
