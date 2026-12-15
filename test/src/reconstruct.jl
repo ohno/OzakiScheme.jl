@@ -136,7 +136,9 @@ same(x, y) = x === y || iszero(x) && iszero(y) && signbit(y)
         ]
         g = [top - p - 1, top - 2p - 1, top - 2p - 3, gmax, gmax - 1]
         finite = [false, true, true, true, false]
-        append!(cases, zip(digits_of.(X), g, finite))
+        Z = digits_of.(X)
+        @test integer.(Z) == X
+        append!(cases, zip(Z, g, finite))
     end
     for (Z, g, finite) in cases
         x = multifloat(T, Z, g)
