@@ -71,10 +71,9 @@ end
     end
 end
 
-# 2^g X for an integer X, as MultiFloats.jl rounds the exact value to T:
-# limb by limb, each to nearest. 1024 bits hold every X here exactly.
-rounded(::Type{T}, X, g) where {T} =
-    T(ldexp(BigFloat(X; precision = 1024), g))
+# 2^g X for an integer X, as MultiFloats.jl rounds the exact value, a
+# Rational{BigInt}, to T: limb by limb, each to nearest.
+rounded(::Type{T}, X, g) where {T} = T(shifted(X, g))
 
 # x is y, or both are 0 where y is -0.0.
 same(x, y) = x === y || iszero(x) && iszero(y) && signbit(y)
