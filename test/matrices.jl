@@ -29,8 +29,9 @@ end
 
 # An orthogonal matrix to the precision of T, for X'X - I: the Q of the
 # QR decomposition of LinearAlgebra in BigFloat, 256 bits, rounded to T.
-orthogonal(rng, ::Type{T}, n) where {T} =
-    T.(Matrix(qr(big.(randn(rng, n, n))).Q))
+orthogonal(rng, ::Type{T}, n) where {T} = setprecision(BigFloat, 256) do
+    return T.(Matrix(qr(big.(randn(rng, n, n))).Q))
+end
 
 # The accuracy test matrices of SPEC.md, Tests: name => (A, B).
 function accuracy_matrices(::Type{T}, n = 64) where {T}
