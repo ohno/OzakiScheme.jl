@@ -12,6 +12,7 @@ using StableRNGs: StableRNG
 @isdefined(scope) || include(joinpath(@__DIR__, "..", "scope.jl"))
 @isdefined(inside) || include(joinpath(@__DIR__, "..", "inside.jl"))
 @isdefined(temporarily) || include(joinpath(@__DIR__, "..", "fresh.jl"))
+@isdefined(upstream) || include(joinpath(@__DIR__, "..", "upstream.jl"))
 
 # 1/2 with the limbs (0, 1/2, 0, ...), which MultiFloats does not produce.
 unnormalized(::Type{MultiFloat{F, N}}) where {F, N} =
@@ -241,6 +242,25 @@ end
     @test !isequal(bits(on), bits(off))
     # Measured (Julia 1.13.4): at most 0.53 eps(T) of the largest element.
     @test maximum(abs, on - off) <= 4 * eps(T) * maximum(abs, off)
+end
+
+# SPEC.md, Tests, Replacement: test/linalg.jl of MultiFloats.jl, unchanged
+# and with its thresholds, with the Ozaki scheme at every size. For N >= 2
+# the residuals of LU, QR, and the inverse are the replaced products L * U,
+# Q * R, Q' * Q, and inv(A) * A, and Cholesky decomposes the replaced
+# A' * A; L * L' (triangular) and the products with a vector are not
+# replaced. Its trial counts are 2^(e + SHIFT) with e >= 7: SHIFT = -4 runs
+# 1/16 of them. Measured (Julia 1.13.4, all trials): at most 0.51 of each
+# threshold, as with the standard product.
+@testset "test/linalg.jl of MultiFloats.jl" begin
+    shift = -4
+    trials(ex) = ex == :(const SHIFT = 0) ? :(const SHIFT = $shift) : ex
+    m = upstream(1)
+    include_test(m, MultiFloats, "runtests.jl", noinclude)
+    temporarily(MIN_SIZE => 1) do
+        include_test(m, MultiFloats, "linalg.jl", trials)
+    end
+    @test m.SHIFT == shift
 end
 
 # SPEC.md, Behavior: the messages.
