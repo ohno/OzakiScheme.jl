@@ -24,6 +24,9 @@ function hardest(A, B, count = 256)
     return Tuple.(CartesianIndices(R)[partialsortperm(vec(R), 1:count)])
 end
 
+# The value of a number, rounded to Float64.
+value(x) = sum(Float64, limbs(x))
+
 # An upper bound of the part of err that the truncation of lines 2 and 3
 # of Algorithm 1 causes, for every element. truncate! moves 2^d a and
 # 2^e b toward zero by less than 1, so
@@ -34,12 +37,27 @@ end
 # 2048 numbers here, are right to a factor of 1 + 2^-41: the result
 # includes the factor 1 + 2^-40 of the quotient.
 function truncation(A, B, k)
-    value(x) = sum(Float64, limbs(x))
     d, e = exp2.(-shift(A, k, 1)), exp2.(-shift(B, k, 2))'
     a, b = abs.(value.(A)), abs.(value.(B))
     bound = d .* sum(b; dims = 1) .+ sum(a; dims = 2) .* e
     units = value(eps(eltype(A))) .* (a * b)
     return (1 + 2.0^-40) * maximum(bound ./ units)
+end
+
+# An upper bound of the err of the standard product S over every element,
+# without the exact product. The Ozaki product Chat is within t + 2^-N of
+# C in units of eps(T) (|A||B|)ij, t for the truncation and 2^-N for the
+# rounding of line 11 (the testset multifloat of
+# test/src/reconstruct.jl), so
+#     err of S <= max |S - Chat| / (eps(T) (|A||B|)ij) + t + 2^-N.
+# The difference is exact, and Float64 gives the quotient as above.
+function standard_bound(A, B, Chat, t)
+    T = eltype(A)
+    a, b = abs.(value.(A)), abs.(value.(B))
+    D = Float64.(abs.(Exact.(standard(A, B)) .- Exact.(Chat)))
+    units = value(eps(T)) .* (a * b)
+    rounding = 2.0^-length(limbs(zero(T)))
+    return (1 + 2.0^-40) * maximum(D ./ units) + t + rounding
 end
 
 # The exact C and |A||B|, and the standard product: of every element, or
@@ -131,11 +149,20 @@ end
             # SPEC.md, Tests, Normalization.
             @test all(MultiFloats.isnormalized, Chat)
         end
-        ij isa Colon || (worst = max(worst, truncation(A, B, Moduli(T).k)))
+        if !(ij isa Colon)
+            t = truncation(A, B, Moduli(T).k)
+            worst = max(worst, t)
+            # The standard product of every element takes seconds up to
+            # n = 352 and minutes above.
+            size(A, 1) <= 352 || continue
+            bound = max(1, standard_bound(A, B, Chat, t))
+        end
         Chat = ozaki(A, B, MODULI[s - 1])
         push!(fewer, err(elements(Chat, ij), C, G) <= bound)
     end
-    # One modulus fewer, one GEMM fewer, does not meet the row.
+    # One modulus fewer, one GEMM fewer, does not meet the row: on one
+    # matrix at least, its err on the compared elements is above 1 and
+    # above the err of the standard product on every element.
     @test !all(fewer)
     # Every element of the larger matrices. Measured (Julia 1.13.4): at
     # most 0.13, for Float64x2.
