@@ -30,12 +30,16 @@ end
 # |a'b' - 2^(d + e) ab| <= |a' - 2^d a||2^e b| + |2^d a||b' - 2^e b| and
 #     |2^(-d_i - e_j) X_ij - C_ij| < 2^-d_i sum_k |b_kj|
 #         + 2^-e_j sum_k |a_ik|.
-# The leading limbs give the sums and |A||B| to a factor of 1 + 2^-20.
+# In Float64 the sums and the elements of |A||B|, of the values of up to
+# 2048 numbers here, are right to a factor of 1 + 2^-41: the result
+# includes the factor 1 + 2^-40 of the quotient.
 function truncation(A, B, k)
+    value(x) = sum(Float64, limbs(x))
     d, e = exp2.(-shift(A, k, 1)), exp2.(-shift(B, k, 2))'
-    a, b = abs.(head.(A)), abs.(head.(B))
+    a, b = abs.(value.(A)), abs.(value.(B))
     bound = d .* sum(b; dims = 1) .+ sum(a; dims = 2) .* e
-    return maximum(bound ./ (head(eps(eltype(A))) .* (a * b)))
+    units = value(eps(eltype(A))) .* (a * b)
+    return (1 + 2.0^-40) * maximum(bound ./ units)
 end
 
 # The exact C and |A||B|, and the standard product: of every element, or
