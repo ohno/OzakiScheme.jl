@@ -48,9 +48,12 @@ end
     # (14) with room to spare: k is the largest with 3 * 2^(2k) <= M.
     @test 3 * big(2)^(2k) <= M < 3 * big(2)^(2k + 2)
     # Bit budget of decompose: the digits hold |a'| < 2^(k + 1), and the
-    # sum of residue() for 4 limbs stays below 2^51.
+    # sum of residue() for 4 limbs and the sign(a) of truncate! stays below
+    # 2^51.
     @test w * size(rho, 1) >= k + 1
-    @test all(4 * (radix - 1) * sum(abs, rho[:, t]) < 2.0^51 for t in 1:s)
+    @test all(
+        (4 * (radix - 1) + 1) * sum(abs, rho[:, t]) < 2.0^51 for t in 1:s
+    )
     # Bit budget of crt!: its sums stay below 2^53.
     @test all(
         h * sum(omega[c, :]) + (s / 2 + 1) * mu[c] < 2.0^53

@@ -1,7 +1,7 @@
 using OzakiScheme
 using Test
 
-using MultiFloats: MultiFloat
+using MultiFloats: MultiFloats, MultiFloat
 using OzakiScheme: Moduli, head, limbs, residues, shift, symmod, truncate!
 using StableRNGs: StableRNG
 
@@ -52,10 +52,11 @@ end
         below = rand(rng, (0, 0, 1, 2, 30, 60, k - 5, k + 5))
         g = k - exponent(head(a)) - below
         @test truncate!(a_prime, limbs(a), g) === a_prime
-        # The digits are those of trunc(2^g a), truncated limb by limb,
-        # which is within 2 of 2^g a.
+        # The digits are those of trunc(2^g a): within 1 of 2^g a, toward
+        # zero.
         @test integer(a_prime) == truncated(limbs(a), g)
-        @test abs(integer(a_prime) - shifted(a, g)) < 2
+        @test abs(integer(a_prime) - shifted(a, g)) < 1
+        @test abs(integer(a_prime)) <= abs(shifted(a, g))
     end
     # Exactness: nothing is lost when 2^g a is an integer. The decomposed
     # values sum to the input.
@@ -65,6 +66,57 @@ end
         @test integer(truncate!(a_prime, limbs(a), g)) == shifted(a, g)
     end
     @test iszero(truncate!(a_prime, limbs(zero(T)), k))
+end
+
+# Numbers a and shifts g where the limbs truncated one by one miss
+# trunc(2^g a) by 1, and the ends of the range of 2^g a.
+function adversarial(::Type{T}, k) where {T}
+    F = typeof(first(limbs(zero(T))))
+    x = T(2)
+    values = T[]
+    for p in (25, 30, 54, 60, 100, 120), sign in (1, -1)
+        # A lower limb of the opposite sign pulls 2^g a just below an
+        # integer, below 1 where g = 0, or just below 2^(k + 1).
+        push!(values, sign * (1 - x^-p), sign * (3 - x^-p), sign * (2 - x^-p))
+        # A lower limb of the same sign: just above an integer.
+        push!(values, sign * (3 + x^-p))
+        # The second limb, 3.25 for g = 0, straddles the binary point.
+        push!(values, sign * (x^60 - T(3.25) + x^-p))
+        push!(values, sign * (x^20 + T(0.5) - x^-p))
+    end
+    # Integers, and the largest 2^g a that shift gives, 2^k (1 + 2^-24).
+    for sign in (1, -1)
+        push!(values, sign * (x^60 + 3), sign * (x^100 - 1))
+        push!(values, sign * (T(prevfloat(F(2))) + T(eps(F)) / 4))
+    end
+    cases = [
+        (a, g) for a in values
+            for g in (0, 1, 24, 53, 100, k, k - exponent(head(a)))
+    ]
+    for a in values
+        push!(cases, (a, only(shift(fill(a, 1, 1), k, 1))))
+    end
+    # 2^g underflows the lower limb: 2^1000 - 2^-1000, in its row.
+    if F == Float64
+        for sign in (1, -1)
+            a = sign * (x^1000 - x^-1000)
+            push!(cases, (a, only(shift(fill(a, 1, 1), k, 1))))
+        end
+    end
+    push!(cases, (zero(T), 0), (zero(T), k))
+    return filter(cases) do (a, g)
+        return abs(shifted(a, g)) < big(2)^(k + 1)
+    end
+end
+
+@testset "truncate!, adversarial, $T" for T in TYPES
+    (; k, rho) = Moduli(T)
+    a_prime = fill(NaN, size(rho, 1))
+    for (a, g) in adversarial(T, k)
+        @test MultiFloats.isnormalized(a)
+        truncate!(a_prime, limbs(a), g)
+        @test integer(a_prime) == trunc(BigInt, shifted(a, g))
+    end
 end
 
 @testset "residues, $T, dims = $dims" for T in TYPES, dims in 1:2

@@ -25,16 +25,16 @@ function hardest(A, B, count = 256)
 end
 
 # An upper bound of the part of err that the truncation of lines 2 and 3
-# of Algorithm 1 causes, for every element. With |a' - 2^d a| < 2 and
-# |b' - 2^e b| < 2 (truncate!),
-#     |2^(-d_i - e_j) X_ij - C_ij| < 2 (2^-d_i sum_k |b_kj|
-#         + 2^-e_j sum_k |a_ik|) + 4 q 2^(-d_i - e_j).
+# of Algorithm 1 causes, for every element. truncate! moves 2^d a and
+# 2^e b toward zero by less than 1, so
+# |a'b' - 2^(d + e) ab| <= |a' - 2^d a||2^e b| + |2^d a||b' - 2^e b| and
+#     |2^(-d_i - e_j) X_ij - C_ij| < 2^-d_i sum_k |b_kj|
+#         + 2^-e_j sum_k |a_ik|.
 # The leading limbs give the sums and |A||B| to a factor of 1 + 2^-20.
 function truncation(A, B, k)
     d, e = exp2.(-shift(A, k, 1)), exp2.(-shift(B, k, 2))'
     a, b = abs.(head.(A)), abs.(head.(B))
-    bound = 2 .* (d .* sum(b; dims = 1) .+ sum(a; dims = 2) .* e) .+
-        4 .* size(A, 2) .* d .* e
+    bound = d .* sum(b; dims = 1) .+ sum(a; dims = 2) .* e
     return maximum(bound ./ (head(eps(eltype(A))) .* (a * b)))
 end
 
@@ -133,7 +133,7 @@ end
     # One modulus fewer, one GEMM fewer, does not meet the row.
     @test !all(fewer)
     # Every element of the larger matrices. Measured (Julia 1.13.4): at
-    # most 0.27, for Float64x2.
+    # most 0.13, for Float64x2.
     @test worst <= 1 / 2
 end
 

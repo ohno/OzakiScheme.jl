@@ -71,7 +71,7 @@ bits(C::AbstractArray{MultiFloat{F, N}}) where {F, N} = reinterpret(F, C)
 # The integer with the digits Z: sum(Z[c] * 2^(w * (c - 1))).
 integer(Z, w = 24) = sum(BigInt(Z[c]) << (w * (c - 1)) for c in eachindex(Z))
 
-# trunc(2^g a) limb by limb in exact arithmetic, for the limbs a of one
-# number: an element of the A' of Algorithm 1 of [2].
+# trunc(2^g a) in exact arithmetic, where a is the value of the limbs of
+# one number, their sum: an element of the A' of Algorithm 1 of [2].
 truncated(a::Tuple, g) =
-    sum(trunc(BigInt, Rational{BigInt}(limb) * (big(2) // 1)^g) for limb in a)
+    trunc(BigInt, sum(Rational{BigInt}, a) * (big(2) // 1)^g)
