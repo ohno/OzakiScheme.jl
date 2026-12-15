@@ -42,15 +42,15 @@ end
         "Matrix{MultiFloat{T,N}} (T = Float32, Float64; N = 2, 3, 4) use " *
         "the Ozaki scheme (mode fast, min_size $min_size).\n"
     # SPEC.md, Behavior: one @info line on load.
-    @test julia(load) == ("352 false", info(352))
+    @test julia(load) == ("288 false", info(288))
     @test julia(replace(load, "using" => "import")) ==
-        ("352 false", info(352))
-    @test julia(load; env = ["OZAKISCHEME_QUIET" => "true"]) == ("352 true", "")
+        ("288 false", info(288))
+    @test julia(load; env = ["OZAKISCHEME_QUIET" => "true"]) == ("288 true", "")
     @test julia(load; env = ["OZAKISCHEME_MIN_SIZE" => "7"]) ==
         ("7 false", info(7))
     out, err = julia(load; env = ["OZAKISCHEME_MIN_SIZE" => "large"])
-    @test out == "352 false"
-    @test occursin("min_size = large is not of type Int64; using 352.", err)
+    @test out == "288 false"
+    @test occursin("min_size = large is not of type Int64; using 288.", err)
 
     # Preferences: an environment that depends on OzakiScheme, at the end
     # of the load path.

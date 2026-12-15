@@ -3,7 +3,7 @@ using Preferences: load_preference
 # SPEC.md, Settings. The default of min_size comes from the benchmark in
 # README.md: the smallest measured size at which every replaced element
 # type is faster than the standard product.
-const MIN_SIZE = Ref(352)
+const MIN_SIZE = Ref(288)
 const QUIET = Ref(false)
 
 # The environment variable wins over the preference.
