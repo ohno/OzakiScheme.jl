@@ -66,7 +66,7 @@ or add `using OzakiScheme` to `~/.julia/config/startup.jl`. On load, one line na
 | Element types | `MultiFloat{Float32,N}`, `MultiFloat{Float64,N}` (N = 2, 3, 4)                  |
 | Array types   | `Matrix` and its strided views                                                  |
 
-- A product is replaced when the smallest of its three dimensions is at least `min_size`. A matrix that contains NaN or Inf uses the standard implementation: `A` and `B`, and for `mul!(C, A, B, α, β)` with β ≠ 0 also `C`. So does a matrix with a number that is not normalized (`MultiFloats.isnormalized`), such as one built from its limbs.
+- A product is replaced when the smallest of its three dimensions is at least `min_size`. A matrix that contains NaN or Inf uses the standard implementation: `A` and `B`, and for `mul!(C, A, B, α, β)` with β ≠ 0 also `C`. So does an α or β that is NaN or Inf. So does a matrix with a number that is not normalized (`MultiFloats.isnormalized`), such as one built from its limbs.
 - The result satisfies `err ≤ max(1, err of the standard product)` on every accuracy test matrix, where `err = max |Ĉᵢⱼ − Cᵢⱼ| / (eps(T) · (|A||B|)ᵢⱼ)` and `C` is the exact product (mode `fast` of SPEC.md). The test matrices are the φ-series `(rand − 0.5)·exp(φ·randn)` with φ = 0.5 to 4 at N = 64 and 256 and with φ = 4 at N = 352, 1024, and 2048, an 8 × 4100 × 8 product, and matrices with condition numbers up to 2^precision at N = 64. From N = 256 up, `err` is compared with the exact product on the 256 elements with the smallest `(|A||B|)ᵢⱼ / (‖A(i,:)‖₂ ‖B(:,j)‖₂)`, where the truncation weighs most, and a bound on the truncation error covers every other element.
 - The result is bitwise identical for every number of Julia and BLAS threads, and it satisfies `MultiFloats.isnormalized`.
 - Not covered, and left to the standard implementation: matrix-vector products and dot products; `mul!` with a complex α or β; complex, sparse, and structured matrices such as `Symmetric`; other strided arrays such as a reshaped view; element types that are not concrete.
@@ -107,9 +107,9 @@ quiet = true
 
 The product of two N × N matrices of the φ-series `(rand − 0.5)·exp(φ·randn)` with φ = 1: the median time in milliseconds, the ratio of the standard time to the time of OzakiScheme.jl, the time of each step of OzakiScheme.jl, and `err` on 256 sampled elements. The faster time is in bold.
 
-- The standard implementation is the generic product of LinearAlgebra, measured in a process that has not loaded OzakiScheme.
+- The standard implementation is the generic product of LinearAlgebra, measured in a process that has not loaded OzakiScheme. It runs on one thread; in OzakiScheme.jl the GEMM calls use the threads of the BLAS, and the other steps the Julia threads, one here.
 - OzakiScheme.jl is measured with `min_size = 1`, so that it computes the product at every size.
-- A time is the median of up to 100 runs within 3 seconds; a product that takes longer is timed once.
+- A time is the median of up to 100 runs within 3 seconds; a product that takes longer is timed once. The steps are timed one after another, apart from the product: memory allocation and garbage collection fall differently, so their times do not add up to the time of the product.
 - With OpenBLAS, the BLAS that Julia ships, OzakiScheme.jl is faster than the standard product for every element type from N = 352 up. `Float32x2` is the last type to gain: it is slower at N = 288 and level at N = 320 (last table). This is why the default `min_size` is 352. The other types gain from smaller sizes on, `Float64x2` from 256, `Float32x3` from 128, and the rest from 64; lower `min_size` for them.
 
 - Machine: Apple M6, 12 CPU threads, macOS 27.2, load average 1.6, 1.86, 1.98 before the run
