@@ -1,5 +1,8 @@
+using Base.ScopedValues: ScopedValue, with
 using LinearAlgebra: LinearAlgebra
 using MultiFloats: MultiFloats, MultiFloat
+
+public standard
 
 # SPEC.md, Scope: the element types replaced under `using`.
 const Replaced = Union{
@@ -40,26 +43,41 @@ finite(C, A, B, alpha, beta) = !iszero(alpha) && isfinite(alpha) &&
     (iszero(beta) || isfinite(beta) && all(isfinite, C)) &&
     all(usable, A) && all(usable, B)
 
+# Whether the task runs inside standard(f).
+const STANDARD = ScopedValue(false)
+
+standard(f) = with(f, STANDARD => true)
+
+# Why the standard implementation computes a product that covers takes, or
+# nothing where the Ozaki scheme computes it. STANDARD comes first: finite
+# reads every number.
+function reason(C, A, B, alpha, beta)
+    STANDARD[] && return "inside OzakiScheme.standard."
+    finite(C, A, B, alpha, beta) && return nothing
+    return "a number is not finite or not normalized, or α = 0."
+end
+
 replaces(C, tA, tB, A, B, alpha, beta) =
-    covers(C, tA, tB, A, B) && finite(C, A, B, alpha, beta)
+    covers(C, tA, tB, A, B) && isnothing(reason(C, A, B, alpha, beta))
 
 # The log line of a p x q x r product: what computes it.
-function chosen(ozaki, C, tA, A)
+function chosen(why, C, tA, A)
     (p, r), q = size(C), size(A, tA == 'N' ? 2 : 1)
     return "OzakiScheme: $p × $q × $r product of $(eltype(C)) by " * (
-        ozaki ? "the Ozaki scheme." : "the standard implementation: " *
-            "a number is not finite or not normalized, or α = 0."
+        isnothing(why) ? "the Ozaki scheme." :
+            "the standard implementation: " * why
     )
 end
 
+# fallback() is the method of LinearAlgebra that the caller took over.
 # With JULIA_DEBUG=OzakiScheme, every product of at least min_size logs
-# one line. A smaller product does not: the test of a log level takes as
-# long as a 2 x 2 product.
-function matmul!(standard, C, tA, tB, A, B, alpha, beta)
-    covers(C, tA, tB, A, B) || return standard()
-    ozaki = finite(C, A, B, alpha, beta)
-    @debug chosen(ozaki, C, tA, A)
-    return ozaki ? ozaki!(C, tA, tB, A, B, alpha, beta) : standard()
+# one line. A smaller product neither logs nor reads STANDARD: the test of
+# a log level takes as long as a 2 x 2 product.
+function matmul!(fallback, C, tA, tB, A, B, alpha, beta)
+    covers(C, tA, tB, A, B) || return fallback()
+    why = reason(C, A, B, alpha, beta)
+    @debug chosen(why, C, tA, A)
+    return isnothing(why) ? ozaki!(C, tA, tB, A, B, alpha, beta) : fallback()
 end
 
 # The methods of LinearAlgebra that the methods below take over.
@@ -149,9 +167,11 @@ end
     OzakiScheme
 
 Replace dense matrix products with the Ozaki scheme. Loading the package
-is the whole interface: products of `Matrix{MultiFloat{T,N}}` (`T` is
-`Float32` or `Float64`; `N` is 2, 3, or 4) whose smallest dimension is at
-least `min_size` are computed with exact `Float64` GEMM calls.
+is all it takes: products of `Matrix{MultiFloat{T,N}}` (`T` is `Float32`
+or `Float64`; `N` is 2, 3, or 4) whose smallest dimension is at least
+`min_size` are computed with exact `Float64` GEMM calls.
+`OzakiScheme.standard` runs code with the standard implementation, and
+`OzakiScheme.settings` returns the settings.
 
 ```jldoctest
 julia> using OzakiScheme, MultiFloats
@@ -165,3 +185,30 @@ true
 ```
 """
 OzakiScheme
+
+"""
+    OzakiScheme.standard(f)
+
+Call `f()` with the standard implementation for every product and return
+its value. This holds in the task that calls `standard` and in the tasks
+started inside `f`, not in other tasks, and ends when `f` returns or
+throws. With `JULIA_DEBUG=OzakiScheme`, a product of at least `min_size`
+inside `f` logs that it is computed by the standard implementation.
+
+```jldoctest
+julia> using OzakiScheme, MultiFloats
+
+julia> A = fill(1 + Float64x2(2)^-40, 300, 300);
+
+julia> C0 = OzakiScheme.standard(() -> A * A);
+
+julia> C0 == A * A
+true
+
+julia> OzakiScheme.standard() do
+           return 1 + 1
+       end
+2
+```
+"""
+standard

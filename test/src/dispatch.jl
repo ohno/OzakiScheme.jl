@@ -333,6 +333,59 @@ end
     @test !OzakiScheme.checked(() -> error("no GEMM"))
 end
 
+# OzakiScheme.standard: inside it, every operation of SPEC.md, Scope, is
+# that of a process that has not loaded OzakiScheme.
+@testset "standard, $T" for T in TYPES
+    run() = [[f() for (_, (f, _)) in small(T)]; [inside(T)]]
+    temporarily(MIN_SIZE => 12) do
+        @test hash.(bits.(OzakiScheme.standard(run))) == hashes[T]
+        @test all(hash.(bits.(run())) .!= hashes[T])
+    end
+end
+
+@testset "standard, scope" begin
+    T = MultiFloat{Float64, 2}
+    (; A, B, C) = scope_matrices(T, 12, 14, 13)
+    h = first(hashes[T])
+    by(f) = hash(bits(f()))
+    product() = A * B
+    replaced() = replaces(C, 'N', 'N', A, B, true, false)
+    temporarily(MIN_SIZE => 12) do
+        # The value of f() is returned, and the replacement is back after f
+        # returns and after it throws.
+        @test OzakiScheme.standard(() -> 42) === 42
+        @test OzakiScheme.standard() do
+            return !replaced()
+        end
+        @test replaced() && by(product) != h
+        @test_throws ErrorException OzakiScheme.standard(() -> error("f"))
+        @test replaced() && by(product) != h
+        # Tasks started inside f use the standard implementation.
+        spawned() = fetch(Threads.@spawn A * B)
+        @test by(() -> OzakiScheme.standard(spawned)) == h
+        @test by(() -> OzakiScheme.standard(() -> fetch(@async A * B))) == h
+        # A task started outside keeps the replacement, also while another
+        # task is inside standard.
+        go = Channel{Nothing}(1)
+        outside = Threads.@spawn (take!(go); A * B)
+        inner, other = OzakiScheme.standard() do
+            put!(go, nothing)
+            return A * B, fetch(outside)
+        end
+        @test hash(bits(inner)) == h && hash(bits(other)) != h
+        Chat = ozaki!(copy(C), 'N', 'N', A, B, true, false)
+        @test isequal(bits(other), bits(Chat))
+        # Nesting: the inner standard ends where it returns, not the outer.
+        nested = OzakiScheme.standard() do
+            OzakiScheme.standard(() -> nothing)
+            return A * B
+        end
+        @test hash(bits(nested)) == h
+        twice() = OzakiScheme.standard(() -> OzakiScheme.standard(product))
+        @test by(twice) == h
+    end
+end
+
 # Which implementation computes a product: one debug line for each product
 # of at least min_size, with its sizes p × q × r, and none below.
 @testset "debug, $T" for T in TYPES
@@ -342,6 +395,10 @@ end
     standard = line(
         "12 × 14 × 13", "the standard implementation: " *
             "a number is not finite or not normalized, or α = 0.",
+    )
+    scoped = line(
+        "12 × 14 × 13",
+        "the standard implementation: inside OzakiScheme.standard.",
     )
     A_x = copy(A)
     A_x[12, 14] = NaN
@@ -355,9 +412,11 @@ end
         )
         @test_logs standard min_level = debug A_x * B
         @test_logs standard min_level = debug mul!(copy(C), A, B, 0, -2)
+        @test_logs scoped min_level = debug OzakiScheme.standard(() -> A * B)
     end
     temporarily(MIN_SIZE => 13) do
         @test_logs min_level = debug A * B
+        @test_logs min_level = debug OzakiScheme.standard(() -> A * B)
     end
 end
 

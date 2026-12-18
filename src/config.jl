@@ -1,5 +1,7 @@
 using Preferences: load_preference
 
+public settings
+
 # SPEC.md, Settings. The default of min_size comes from the benchmark in
 # README.md: the smallest measured size at which every replaced element
 # type is faster than the standard product.
@@ -25,3 +27,21 @@ function configure!()
     QUIET[] = setting(Bool, "quiet", QUIET[])
     return nothing
 end
+
+settings() = (min_size = MIN_SIZE[], quiet = QUIET[])
+
+"""
+    OzakiScheme.settings()
+
+Return the settings in effect, which were read when the package loaded:
+`(min_size = 288, quiet = false)` with the defaults.
+
+```jldoctest
+julia> OzakiScheme.settings() isa @NamedTuple{min_size::Int, quiet::Bool}
+true
+
+julia> OzakiScheme.settings().min_size >= 1
+true
+```
+"""
+settings

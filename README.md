@@ -9,7 +9,7 @@
 [![Aqua](https://img.shields.io/github/actions/workflow/status/ohno/OzakiScheme.jl/Aqua.yml?branch=main&event=push&label=Aqua&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA3OS4zNzUgNTguNjc0Ij48ZyBzdHJva2U9IiNmNWY1ZjUiIHN0cm9rZS13aWR0aD0iNC44ODciPjxjaXJjbGUgZmlsbD0iIzM4OTgyNiIgY3g9IjM5LjY4OCIgY3k9IjIzLjk5MiIgcj0iMjEuNTQ5Ii8%2BPGNpcmNsZSBmaWxsPSIjY2IzYzMzIiBjeD0iMTcuNDQzIiBjeT0iNDEuMjMxIiByPSIxNSIvPjxjaXJjbGUgZmlsbD0iIzk1NThiMiIgY3g9IjYxLjkzMiIgY3k9IjQxLjIzMSIgcj0iMTUiLz48L2c%2BPC9zdmc%2B)](https://github.com/ohno/OzakiScheme.jl/actions/workflows/Aqua.yml?query=branch%3Amain)
 [![JET](https://img.shields.io/github/actions/workflow/status/ohno/OzakiScheme.jl/JET.yml?branch=main&event=push&label=%F0%9F%9B%A9%EF%B8%8F%20JET)](https://github.com/ohno/OzakiScheme.jl/actions/workflows/JET.yml?query=branch%3Amain)
 
-OzakiScheme.jl replaces dense matrix products in Julia with the Ozaki scheme, a high-precision product built from exact `Float64` GEMM calls, without any change to user code. Loading the package is the whole interface.
+OzakiScheme.jl replaces dense matrix products in Julia with the Ozaki scheme, a high-precision product built from exact `Float64` GEMM calls, without any change to user code. Loading the package is all it takes.
 
 | Unit | Matrix type            | `using OzakiScheme` | `OzakiScheme.pirate!()` |
 | :--- | :--------------------- | :------------------ | :---------------------- |
@@ -77,8 +77,18 @@ C = A * B
 
 ```text
 ┌ Debug: OzakiScheme: 1024 × 1024 × 1024 product of MultiFloat{Float64, 4} by the Ozaki scheme.
-└ @ OzakiScheme ~/.julia/packages/OzakiScheme/src/dispatch.jl:62
+└ @ OzakiScheme ~/.julia/packages/OzakiScheme/…/src/dispatch.jl:79
 ```
+
+To compare with the standard implementation in the same session, compute inside `OzakiScheme.standard`:
+
+```julia
+C0 = OzakiScheme.standard(() -> A * B)  # the standard product
+maximum(abs, C - C0)
+@time OzakiScheme.standard(() -> A * B);
+```
+
+`OzakiScheme.standard(f)` calls `f()` with the standard implementation for every product and returns its value; `OzakiScheme.standard(main)` runs a whole program this way. It holds for the task that calls it and the tasks started inside `f`, not for other tasks, and it ends when `f` returns or throws.
 
 | Kind          | Covered                                                                         |
 | :------------ | :------------------------------------------------------------------------------ |
@@ -123,11 +133,13 @@ min_size = 128
 quiet = true
 ```
 
-In a session or a notebook, set the variables before the package loads:
+In a session or a notebook, set the variables before the package loads. `OzakiScheme.settings()` returns the settings in effect:
 
 ```julia
+ENV["OZAKISCHEME_MIN_SIZE"] = "128"
 ENV["OZAKISCHEME_QUIET"] = "true"
 using MultiFloats, OzakiScheme
+OzakiScheme.settings()  # (min_size = 128, quiet = true)
 ```
 
 The line on load is a log message. Jupyter shows log messages on a colored background, as it shows everything written to the standard error; `quiet` removes the line.

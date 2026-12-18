@@ -34,6 +34,13 @@ end
     end
 end
 
+@testset "settings" begin
+    @test OzakiScheme.settings() === (min_size = MIN_SIZE[], quiet = QUIET[])
+    temporarily(MIN_SIZE => 17, QUIET => true) do
+        @test OzakiScheme.settings() === (min_size = 17, quiet = true)
+    end
+end
+
 # SPEC.md, Tests, Settings: environment variables and Preferences switch
 # the settings and the messages, each checked in a separate process.
 @testset "settings on load" begin
@@ -48,6 +55,11 @@ end
     @test julia(load; env = ["OZAKISCHEME_QUIET" => "true"]) == ("288 true", "")
     @test julia(load; env = ["OZAKISCHEME_MIN_SIZE" => "7"]) ==
         ("7 false", info(7))
+    settings = "using OzakiScheme; print(OzakiScheme.settings())"
+    @test julia(settings; env = ["OZAKISCHEME_QUIET" => "true"]) ==
+        ("(min_size = 288, quiet = true)", "")
+    @test julia(settings; env = ["OZAKISCHEME_MIN_SIZE" => "7"]) ==
+        ("(min_size = 7, quiet = false)", info(7))
     out, err = julia(load; env = ["OZAKISCHEME_MIN_SIZE" => "large"])
     @test out == "288 false"
     @test occursin("min_size = large is not of type Int64; using 288.", err)
