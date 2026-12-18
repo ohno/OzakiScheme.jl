@@ -333,6 +333,47 @@ end
     @test !OzakiScheme.checked(() -> error("no GEMM"))
 end
 
+# Which implementation computes a product: one debug line for each product
+# of at least min_size, with its sizes p × q × r, and none below.
+@testset "debug, $T" for T in TYPES
+    (; A, B, C) = scope_matrices(T, 12, 14, 13)
+    line(sizes, by) = (:debug, "OzakiScheme: $sizes product of $T by $by")
+    ozaki(sizes) = line(sizes, "the Ozaki scheme.")
+    standard = line(
+        "12 × 14 × 13", "the standard implementation: " *
+            "a number is not finite or not normalized, or α = 0.",
+    )
+    A_x = copy(A)
+    A_x[12, 14] = NaN
+    debug = Base.CoreLogging.Debug
+    temporarily(MIN_SIZE => 12) do
+        @test_logs ozaki("12 × 14 × 13") min_level = debug A * B
+        @test_logs ozaki("13 × 14 × 12") min_level = debug B' * A'
+        @test_logs ozaki("14 × 12 × 14") min_level = debug A' * A
+        @test_logs ozaki("12 × 14 × 13") min_level = debug mul!(
+            copy(C), A, B, 3, -2,
+        )
+        @test_logs standard min_level = debug A_x * B
+        @test_logs standard min_level = debug mul!(copy(C), A, B, 0, -2)
+    end
+    temporarily(MIN_SIZE => 13) do
+        @test_logs min_level = debug A * B
+    end
+end
+
+# The debug lines are those of JULIA_DEBUG=OzakiScheme, and they are not
+# shown without it.
+@testset "JULIA_DEBUG" begin
+    code = "using MultiFloats, OzakiScheme; A = ones(Float64x2, 3, 3); A * A"
+    settings = ["OZAKISCHEME_MIN_SIZE" => "3", "OZAKISCHEME_QUIET" => "true"]
+    @test julia(code; env = settings) == ("", "")
+    _, err = julia(code; env = [settings; "JULIA_DEBUG" => "OzakiScheme"])
+    lines = split(err, '\n'; keepempty = false)
+    @test first(lines) == "┌ Debug: OzakiScheme: 3 × 3 × 3 product of " *
+        "MultiFloat{Float64, 2} by the Ozaki scheme."
+    @test length(lines) == 2 && startswith(last(lines), "└ @ OzakiScheme ")
+end
+
 # SPEC.md, Behavior: nothing is printed during precompilation. A package
 # that depends on OzakiScheme is precompiled, which loads OzakiScheme in
 # the precompiling process, and then loaded.

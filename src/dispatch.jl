@@ -22,24 +22,45 @@ const MatrixOrView{T} = Union{
 # only, not for one such as MultiFloat((0.0, 0.5)).
 usable(x) = isfinite(x) && MultiFloats.isnormalized(x)
 
-# SPEC.md, Behavior and Scope: the products the Ozaki scheme computes. An
-# element type such as Union{Float64x2, Float64x4} is not one of Replaced,
-# and C is a matrix of the product where beta is not 0.
-function replaces(C, tA, tB, A, B, alpha, beta)
+# SPEC.md, Behavior and Scope: the products the Ozaki scheme takes by their
+# types and sizes. An element type such as Union{Float64x2, Float64x4} is
+# not one of Replaced.
+function covers(C, tA, tB, A, B)
     ENABLED[] && isconcretetype(eltype(C)) || return false
     tA in "NTC" && tB in "NTC" || return false
     p, q = size(A, tA == 'N' ? 1 : 2), size(A, tA == 'N' ? 2 : 1)
     r = size(B, tB == 'N' ? 2 : 1)
     return size(C) == (p, r) && size(B, tB == 'N' ? 1 : 2) == q &&
-        min(p, q, r) >= max(MIN_SIZE[], 1) &&
-        !iszero(alpha) && isfinite(alpha) &&
-        (iszero(beta) || isfinite(beta) && all(isfinite, C)) &&
-        all(usable, A) && all(usable, B)
+        min(p, q, r) >= max(MIN_SIZE[], 1)
 end
 
-matmul!(standard, C, tA, tB, A, B, alpha, beta) =
-    replaces(C, tA, tB, A, B, alpha, beta) ?
-    ozaki!(C, tA, tB, A, B, alpha, beta) : standard()
+# SPEC.md, Scope: NaN and Inf use the standard implementation. C is a
+# matrix of the product where beta is not 0.
+finite(C, A, B, alpha, beta) = !iszero(alpha) && isfinite(alpha) &&
+    (iszero(beta) || isfinite(beta) && all(isfinite, C)) &&
+    all(usable, A) && all(usable, B)
+
+replaces(C, tA, tB, A, B, alpha, beta) =
+    covers(C, tA, tB, A, B) && finite(C, A, B, alpha, beta)
+
+# The log line of a p x q x r product: what computes it.
+function chosen(ozaki, C, tA, A)
+    (p, r), q = size(C), size(A, tA == 'N' ? 2 : 1)
+    return "OzakiScheme: $p × $q × $r product of $(eltype(C)) by " * (
+        ozaki ? "the Ozaki scheme." : "the standard implementation: " *
+            "a number is not finite or not normalized, or α = 0."
+    )
+end
+
+# With JULIA_DEBUG=OzakiScheme, every product of at least min_size logs
+# one line. A smaller product does not: the test of a log level takes as
+# long as a 2 x 2 product.
+function matmul!(standard, C, tA, tB, A, B, alpha, beta)
+    covers(C, tA, tB, A, B) || return standard()
+    ozaki = finite(C, A, B, alpha, beta)
+    @debug chosen(ozaki, C, tA, A)
+    return ozaki ? ozaki!(C, tA, tB, A, B, alpha, beta) : standard()
+end
 
 # The methods of LinearAlgebra that the methods below take over.
 const Generic = Tuple{
