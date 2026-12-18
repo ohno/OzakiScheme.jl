@@ -42,9 +42,17 @@ import Pkg; Pkg.add(url="https://github.com/ohno/OzakiScheme.jl.git")
 
 ```julia
 using MultiFloats, OzakiScheme
-A = Float64x4.(rand(1024, 1024))
-B = Float64x4.(rand(1024, 1024))
+A = rand(Float64x4, 1024, 1024)
+B = rand(Float64x4, 1024, 1024)
 C = A * B  # computed by the Ozaki scheme
+```
+
+`mul!` and the other functions of LinearAlgebra come from LinearAlgebra, as always:
+
+```julia
+using LinearAlgebra
+mul!(C, A, B)         # C = A B, in place
+mul!(C, A', B, 2, 1)  # C = 2 A' B + C
 ```
 
 Nothing is exported, and no code has to change. To use the package in a program without editing it, load it before the program:
@@ -58,6 +66,18 @@ or add `using OzakiScheme` to `~/.julia/config/startup.jl`. On load, one line na
 
 ```text
 [ Info: OzakiScheme: products of Matrix{MultiFloat{T,N}} (T = Float32, Float64; N = 2, 3, 4) use the Ozaki scheme (mode fast, min_size 288).
+```
+
+To see which implementation computes a product, turn on the debug messages of the package, with `JULIA_DEBUG=OzakiScheme` in the environment or in the session. Every product of at least `min_size` then logs one line; a smaller product logs none and uses the standard implementation.
+
+```julia
+ENV["JULIA_DEBUG"] = "OzakiScheme"
+C = A * B
+```
+
+```text
+┌ Debug: OzakiScheme: 1024 × 1024 × 1024 product of MultiFloat{Float64, 4} by the Ozaki scheme.
+└ @ OzakiScheme ~/.julia/packages/OzakiScheme/src/dispatch.jl:62
 ```
 
 | Kind          | Covered                                                                         |
@@ -81,7 +101,7 @@ The algorithm is Ozaki scheme II (Algorithm 1 of [arXiv:2504.08009](https://arxi
 Two limits follow from the algorithm:
 
 - **Accuracy is relative to the norms of the rows of `A` and the columns of `B`.** Each row of `A` and each column of `B` is truncated k bits below its 2-norm, so the error of `Ĉᵢⱼ` is bounded relative to `‖A(i,:)‖₂ ‖B(:,j)‖₂`, not to `(|A||B|)ᵢⱼ`. An element far smaller than the norm of its row or column keeps fewer digits than in the standard product, and one more than k bits below it is dropped. For example, for the 400 × 400 `Float64x2` matrix `A` with `1 + x` on the diagonal and `x` elsewhere, the off-diagonal elements of the product of `A` with the identity matrix `Matrix{Float64x2}(I, 400, 400)` are correct to about 13 digits for `x = 1e-30` and are zero for `x = 1e-80`; the standard product returns `A`. Random matrices reach this limit beyond the tested range of the φ-series: at N = 512, in 12 draws per element type (`A`, then `B`, from `StableRNG(1)` to `StableRNG(12)`), on the 256 elements described above, `err` stays within `max(1, err of the standard product on these elements)` for φ = 5; for φ = 6 it is above that in 1 to 10 of the draws, depending on the element type, and reaches 269 (the standard product on these elements: at most 3.9); and for φ = 8 `err` is above 400 in every draw.
-- **Memory**: a p × q by q × r product allocates about `8·s·(pq + qr + pr)` bytes, which is 9.3 GB for `Float64x4` at N = 4096.
+- **Memory**: a p × q by q × r product allocates about `8·s·(pq + qr + pr)` bytes of work space, which is 9.3 GB for `Float64x4` at N = 4096. `A * B` allocates its result as well, 0.5 GB there; `mul!` does not.
 
 ## Settings
 
@@ -102,6 +122,15 @@ OZAKISCHEME_MIN_SIZE=128 OZAKISCHEME_QUIET=true julia program.jl
 min_size = 128
 quiet = true
 ```
+
+In a session or a notebook, set the variables before the package loads:
+
+```julia
+ENV["OZAKISCHEME_QUIET"] = "true"
+using MultiFloats, OzakiScheme
+```
+
+The line on load is a log message. Jupyter shows log messages on a colored background, as it shows everything written to the standard error; `quiet` removes the line.
 
 ## Benchmark
 
