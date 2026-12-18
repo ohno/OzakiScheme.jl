@@ -77,7 +77,7 @@ C = A * B;
 
 ```text
 ┌ Debug: OzakiScheme: 1024 × 1024 × 1024 product of MultiFloat{Float64, 4} by the Ozaki scheme.
-└ @ OzakiScheme ~/.julia/packages/OzakiScheme/…/src/dispatch.jl:79
+└ @ OzakiScheme ~/.julia/packages/OzakiScheme/…/src/dispatch.jl:81
 ```
 
 To compare with the standard implementation in the same session, compute inside `OzakiScheme.standard`:
@@ -96,7 +96,7 @@ maximum(abs, C - C0)
 | Element types | `MultiFloat{Float32,N}`, `MultiFloat{Float64,N}` (N = 2, 3, 4)                  |
 | Array types   | `Matrix` and its strided views                                                  |
 
-- A product is replaced when the smallest of its three dimensions is at least `min_size`. A matrix that contains NaN or Inf uses the standard implementation: `A` and `B`, and for `mul!(C, A, B, α, β)` with β ≠ 0 also `C`. So does an α or β that is NaN or Inf. So does a matrix with a number that is not normalized (`MultiFloats.isnormalized`), such as one built from its limbs.
+- A product is replaced when the smallest of its three dimensions is at least `min_size`. A matrix that contains NaN or Inf uses the standard implementation: `A` and `B`, and for `mul!(C, A, B, α, β)` with β ≠ 0 also `C`. So does an α or β that is NaN or Inf, and α = 0, where the result is `C β` whatever `A` and `B` hold. So does a matrix with a number that is not normalized (`MultiFloats.isnormalized`), such as one built from its limbs.
 - The result satisfies `err ≤ max(1, err of the standard product)` on every accuracy test matrix, where `err = max |Ĉᵢⱼ − Cᵢⱼ| / (eps(T) · (|A||B|)ᵢⱼ)` and `C` is the exact product (mode `fast` of SPEC.md). The test matrices are the φ-series `(rand − 0.5)·exp(φ·randn)` with φ = 0.5 to 4 at N = 64 and 256 and with φ = 4 at N = 352, 1024, and 2048, an 8 × 4100 × 8 product, and matrices with condition numbers up to 2^precision at N = 64. From N = 256 up, `err` is compared with the exact product on the 256 elements with the smallest `(|A||B|)ᵢⱼ / (‖A(i,:)‖₂ ‖B(:,j)‖₂)`, where the truncation weighs most, and a bound on the truncation error covers every other element.
 - The result is bitwise identical for every number of Julia and BLAS threads, and it satisfies `MultiFloats.isnormalized`.
 - Not covered, and left to the standard implementation: matrix-vector products and dot products; `mul!` with a complex α or β; complex, sparse, and structured matrices such as `Symmetric`; other strided arrays such as a reshaped view; element types that are not concrete.
