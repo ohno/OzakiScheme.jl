@@ -44,15 +44,15 @@ import Pkg; Pkg.add(url="https://github.com/ohno/OzakiScheme.jl.git")
 using MultiFloats, OzakiScheme
 A = rand(Float64x4, 1024, 1024)
 B = rand(Float64x4, 1024, 1024)
-C = A * B  # computed by the Ozaki scheme
+C = A * B;  # computed by the Ozaki scheme
 ```
 
 `mul!` and the other functions of LinearAlgebra come from LinearAlgebra, as always:
 
 ```julia
 using LinearAlgebra
-mul!(C, A, B)         # C = A B, in place
-mul!(C, A', B, 2, 1)  # C = 2 A' B + C
+mul!(C, A, B);         # C = A B, in place
+mul!(C, A', B, 2, 1);  # C = 2 A' B + C
 ```
 
 Nothing is exported, and no code has to change. To use the package in a program without editing it, load it before the program:
@@ -68,11 +68,11 @@ or add `using OzakiScheme` to `~/.julia/config/startup.jl`. On load, one line na
 [ Info: OzakiScheme: products of Matrix{MultiFloat{T,N}} (T = Float32, Float64; N = 2, 3, 4) use the Ozaki scheme (mode fast, min_size 288).
 ```
 
-To see which implementation computes a product, turn on the debug messages of the package, with `JULIA_DEBUG=OzakiScheme` in the environment or in the session. Every product of at least `min_size` then logs one line; a smaller product logs none and uses the standard implementation.
+To see which implementation computes a product, turn on the debug messages of the package, with `JULIA_DEBUG=OzakiScheme` in the environment or in the session. Every product of at least `min_size` then logs one line: the Ozaki scheme, or the standard implementation and why (for example, the first matrix has a NaN). A smaller product logs none and uses the standard implementation.
 
 ```julia
 ENV["JULIA_DEBUG"] = "OzakiScheme"
-C = A * B
+C = A * B;
 ```
 
 ```text

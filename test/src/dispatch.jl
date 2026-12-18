@@ -392,16 +392,13 @@ end
     (; A, B, C) = scope_matrices(T, 12, 14, 13)
     line(sizes, by) = (:debug, "OzakiScheme: $sizes product of $T by $by")
     ozaki(sizes) = line(sizes, "the Ozaki scheme.")
-    standard = line(
-        "12 × 14 × 13", "the standard implementation: " *
-            "a number is not finite or not normalized, or α = 0.",
-    )
-    scoped = line(
-        "12 × 14 × 13",
-        "the standard implementation: inside OzakiScheme.standard.",
-    )
-    A_x = copy(A)
+    standard(why) =
+        line("12 × 14 × 13", "the standard implementation: " * why)
+    unusable = "a number that is not finite or not normalized."
+    A_x, B_x, C_x = copy(A), copy(B), copy(C)
     A_x[12, 14] = NaN
+    B_x[1, 1] = unnormalized(T)
+    C_x[12, 13] = Inf
     debug = Base.CoreLogging.Debug
     temporarily(MIN_SIZE => 12) do
         @test_logs ozaki("12 × 14 × 13") min_level = debug A * B
@@ -410,9 +407,28 @@ end
         @test_logs ozaki("12 × 14 × 13") min_level = debug mul!(
             copy(C), A, B, 3, -2,
         )
-        @test_logs standard min_level = debug A_x * B
-        @test_logs standard min_level = debug mul!(copy(C), A, B, 0, -2)
-        @test_logs scoped min_level = debug OzakiScheme.standard(() -> A * B)
+        # The first reason that holds, in the order of the README.
+        first = standard("the first matrix has " * unusable)
+        second = standard("the second matrix has " * unusable)
+        update = "the matrix to update has a number that is not finite."
+        @test_logs first min_level = debug A_x * B
+        @test_logs first min_level = debug A_x * B_x
+        @test_logs second min_level = debug A * B_x
+        @test_logs standard(update) min_level = debug mul!(C_x, A, B, 3, -2)
+        @test_logs ozaki("12 × 14 × 13") min_level = debug mul!(C_x, A, B)
+        @test_logs standard("α = 0.") min_level = debug mul!(
+            copy(C), A_x, B, 0, -2,
+        )
+        for (alpha, beta) in ((Inf, -2), (3, NaN), (NaN, Inf))
+            @test_logs standard("α or β is not finite.") min_level = debug mul!(
+                copy(C), A_x, B, alpha, beta,
+            )
+        end
+        inside = standard("inside OzakiScheme.standard.")
+        @test_logs inside min_level = debug OzakiScheme.standard(() -> A * B)
+        @test_logs inside min_level = debug OzakiScheme.standard() do
+            return A_x * B
+        end
     end
     temporarily(MIN_SIZE => 13) do
         @test_logs min_level = debug A * B

@@ -37,24 +37,26 @@ function covers(C, tA, tB, A, B)
         min(p, q, r) >= max(MIN_SIZE[], 1)
 end
 
-# SPEC.md, Scope: NaN and Inf use the standard implementation. C is a
-# matrix of the product where beta is not 0.
-finite(C, A, B, alpha, beta) = !iszero(alpha) && isfinite(alpha) &&
-    (iszero(beta) || isfinite(beta) && all(isfinite, C)) &&
-    all(usable, A) && all(usable, B)
-
 # Whether the task runs inside standard(f).
 const STANDARD = ScopedValue(false)
 
 standard(f) = with(f, STANDARD => true)
 
-# Why the standard implementation computes a product that covers takes, or
-# nothing where the Ozaki scheme computes it. STANDARD comes first: finite
-# reads every number.
+const unusable = "a number that is not finite or not normalized."
+
+# SPEC.md, Scope: why the standard implementation computes a product that
+# covers takes, or nothing where the Ozaki scheme computes it. NaN and Inf
+# use the standard implementation, and C is a matrix of the product where
+# beta is not 0. The tests that read every number come last.
 function reason(C, A, B, alpha, beta)
     STANDARD[] && return "inside OzakiScheme.standard."
-    finite(C, A, B, alpha, beta) && return nothing
-    return "a number is not finite or not normalized, or α = 0."
+    iszero(alpha) && return "α = 0."
+    isfinite(alpha) && isfinite(beta) || return "α or β is not finite."
+    all(usable, A) || return "the first matrix has " * unusable
+    all(usable, B) || return "the second matrix has " * unusable
+    iszero(beta) || all(isfinite, C) ||
+        return "the matrix to update has a number that is not finite."
+    return nothing
 end
 
 replaces(C, tA, tB, A, B, alpha, beta) =
