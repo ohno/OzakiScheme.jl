@@ -43,6 +43,7 @@ OzakiScheme.jl replaces dense matrix products in Julia with the Ozaki scheme, wi
 - `using OzakiScheme` and `import OzakiScheme` behave the same.
 - On load and on `pirate!()`, one `@info` line names the replaced types and the mode.
 - If the replacement cannot be set up, or the exactness check of GEMM fails, a `@warn` is shown and the standard implementation stays.
+- With `JULIA_DEBUG=OzakiScheme`, each product from `min_size` up logs one `@debug` line that names the implementation and, for the standard one, the reason.
 - Nothing is printed during precompilation.
 
 ## Scope
