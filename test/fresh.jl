@@ -4,9 +4,11 @@
 
 # What `code` writes to stdout and to stderr in a fresh Julia process with
 # the load path of this one. The OZAKISCHEME_* variables of the caller are
-# removed; `env` sets new ones.
+# removed; `env` sets new ones. `--color=no` keeps the log lines plain:
+# `Base.julia_cmd()` copies the `--color=yes` that CI starts Julia with.
 function julia(code; threads = 1, env = Pair{String, String}[])
-    cmd = `$(Base.julia_cmd()) --startup-file=no --threads=$threads -e $code`
+    options = `--startup-file=no --color=no --threads=$threads`
+    cmd = `$(Base.julia_cmd()) $options -e $code`
     clean = [k => nothing for k in keys(ENV) if startswith(k, "OZAKISCHEME_")]
     load_path = "JULIA_LOAD_PATH" => join(Base.load_path(), ":")
     cmd = addenv(cmd, Dict{String, Any}(clean..., load_path, env...))
