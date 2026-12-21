@@ -24,8 +24,8 @@ Requires [Julia](https://julialang.org/install/) 1.12 or later. Run every comman
 julia --project=test --startup-file=no -e 'using Pkg; Pkg.instantiate()'
 
 # Format, then check formatting.
-julia --project=test --startup-file=no -m Runic --inplace src test
-julia --project=test --startup-file=no -m Runic --check --diff src test
+julia --project=test --startup-file=no -m Runic --inplace src test benchmark
+julia --project=test --startup-file=no -m Runic --check --diff src test benchmark
 
 # Run one test file.
 julia --project=test --startup-file=no test/src/<feature>.jl

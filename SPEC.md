@@ -31,16 +31,19 @@ OzakiScheme.jl replaces dense matrix products in Julia with the Ozaki scheme, wi
 - In the `using` column, OS applies from `min_size` up; smaller products use the standard implementation. After `pirate!()`, OS applies at every size.
 - The GPU rows apply when CUDA.jl or Metal.jl is loaded.
 
-| Name                      | Effect                                  |
-| :------------------------ | :-------------------------------------- |
-| `OzakiScheme.pirate!()`   | Switch to the right column              |
-| `OzakiScheme.unpirate!()` | Return to the state before `pirate!()`  |
+| Name                      | Effect                                     |
+| :------------------------ | :----------------------------------------- |
+| `OzakiScheme.pirate!()`   | Switch to the right column                 |
+| `OzakiScheme.unpirate!()` | Return to the state before `pirate!()`     |
+| `OzakiScheme.standard(f)` | Run `f()` with the standard implementation |
+| `OzakiScheme.settings()`  | Return the current settings                |
 
-- Nothing is exported; `pirate!` and `unpirate!` are `public`. Types come from MultiFloats.jl.
+- Nothing is exported; `pirate!`, `unpirate!`, `standard`, and `settings` are `public`. Types come from MultiFloats.jl.
 - No macro, wrapper type, or new product function is offered.
 - `using OzakiScheme` and `import OzakiScheme` behave the same.
 - On load and on `pirate!()`, one `@info` line names the replaced types and the mode.
 - If the replacement cannot be set up, or the exactness check of GEMM fails, a `@warn` is shown and the standard implementation stays.
+- With `JULIA_DEBUG=OzakiScheme`, each product from `min_size` up logs one `@debug` line that names the implementation and, for the standard one, the reason.
 - Nothing is printed during precompilation.
 
 ## Scope
@@ -216,7 +219,7 @@ The README opens with the Behavior table and states that loading replaces the pr
 
 | Stage | Content                                                                                         |
 | ----: | :---------------------------------------------------------------------------------------------- |
-|     1 | CPU; `MultiFloat` matrices under `using`; `:fast`; Ozaki scheme II; `min_size`, `quiet`; benchmark and README |
+|     1 | CPU; `MultiFloat` matrices under `using`; `:fast`; Ozaki scheme II; `min_size`, `quiet`; `standard`, `settings`; benchmark and README |
 |     2 | `pirate!`, `unpirate!`; `:reference`; Ozaki scheme I; `pirate`, `mode`                          |
 |     3 | Metal extension; `device`                                                                       |
 |     4 | CUDA extension                                                                                  |
